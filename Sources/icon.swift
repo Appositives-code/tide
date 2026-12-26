@@ -1,5 +1,5 @@
 import AppKit
-// Draws Onset's icon: first light on a dark horizon.
+// Draws Onset's icon: the ring behind a mountain in first light. The same drawing as the logo's SVG.
 let out = CommandLine.arguments[1]
 try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
 func draw(_ px: Int) -> Data {
@@ -12,17 +12,22 @@ func draw(_ px: Int) -> Data {
     g.translateBy(x: 100, y: 924); g.scaleBy(x: 8.24, y: -8.24)
     let tile = NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 100, height: 100), xRadius: 23, yRadius: 23)
     g.saveGState(); tile.addClip()
-    func fall(_ a: NSColor, _ b: NSColor, _ y0: CGFloat, _ y1: CGFloat) { g.drawLinearGradient(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [a.cgColor, b.cgColor] as CFArray, locations: [0, 1])!, start: CGPoint(x: 0, y: y0), end: CGPoint(x: 0, y: y1), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]) }
-    func circle(_ y: CGFloat, _ r: CGFloat) -> CGRect { CGRect(x: 50 - r, y: y - r, width: r * 2, height: r * 2) }
-    fall(c(0x141a26), c(0x05070b), 0, 100)
-    g.saveGState(); g.translateBy(x: 50, y: 55); g.scaleBy(x: 1, y: 26 / 60)
-    g.drawRadialGradient(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [c(0x3f8cff, 0.75).cgColor, c(0x3f8cff, 0).cgColor] as CFArray, locations: [0, 1])!, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 60, options: [])
+    func fill(_ p: CGPath, _ l: [(Int, CGFloat)], _ a: CGPoint, _ b: CGPoint) {
+        g.saveGState(); g.addPath(p); g.clip()
+        g.drawLinearGradient(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: l.map { c($0.0).cgColor } as CFArray, locations: l.map(\.1))!, start: a, end: b, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]); g.restoreGState()
+    }
+    func shape(_ p: [(CGFloat, CGFloat)]) -> CGPath { let q = CGMutablePath(); q.addLines(between: p.map { CGPoint(x: $0.0, y: $0.1) }); q.closeSubpath(); return q }
+    fill(CGPath(rect: CGRect(x: 0, y: 0, width: 100, height: 100), transform: nil), [(0x4f9fb0, 0), (0xa6dbe0, 0.62), (0xf3d3bd, 0.8)], .zero, CGPoint(x: 0, y: 100))
+    g.setStrokeColor(c(0xffffff).cgColor); g.setLineWidth(12); g.strokeEllipse(in: CGRect(x: 23.5, y: 16, width: 53, height: 53))
+    g.saveGState(); g.translateBy(x: 0, y: 5)
+    fill(shape([(-2, 92), (14, 80), (24, 72), (31, 62), (38, 58), (43, 47), (47, 45), (50, 36), (59, 35), (62, 46), (64, 100), (-2, 100)]), [(0xffb27c, 0), (0xee6a37, 0.5), (0xb8371a, 1)], CGPoint(x: 44.2, y: 35), CGPoint(x: 17.8, y: 100))
+    fill(shape([(59, 35), (62, 47), (68, 52), (74, 65), (84, 73), (102, 86), (102, 102), (50, 102), (56, 74), (53, 60), (57, 48)]), [(0x5d3a35, 0), (0x1b2124, 1)], CGPoint(x: 0, y: 35), CGPoint(x: 0, y: 102))
     g.restoreGState()
-    g.saveGState(); g.addEllipse(in: circle(118, 64)); g.clip(); fall(c(0xffffff), c(0x5aa9ff), 54, 72); g.restoreGState()
-    g.setFillColor(c(0x04060a).cgColor); g.fillEllipse(in: circle(121.5, 65))
+    let hill = CGMutablePath(); hill.move(to: CGPoint(x: -2, y: 90)); hill.addCurve(to: CGPoint(x: 50, y: 82), control1: CGPoint(x: 18, y: 82), control2: CGPoint(x: 34, y: 80)); hill.addCurve(to: CGPoint(x: 102, y: 91), control1: CGPoint(x: 66, y: 84), control2: CGPoint(x: 84, y: 92)); hill.addLine(to: CGPoint(x: 102, y: 102)); hill.addLine(to: CGPoint(x: -2, y: 102)); hill.closeSubpath()
+    fill(hill, [(0xd9481f, 0), (0x8d2a16, 0.55), (0x15191b, 1)], CGPoint(x: -2, y: 81), CGPoint(x: 102, y: 91))
     g.restoreGState()
-    let edge = NSBezierPath(roundedRect: NSRect(x: 0.4, y: 0.4, width: 99.2, height: 99.2), xRadius: 22.6, yRadius: 22.6)
-    edge.lineWidth = 0.8; c(0xffffff, 0.14).setStroke(); edge.stroke()
+    g.saveGState(); g.addPath(CGPath(roundedRect: CGRect(x: 0.5, y: 0.5, width: 99, height: 99), cornerWidth: 22.5, cornerHeight: 22.5, transform: nil)); g.setLineWidth(1); g.replacePathWithStrokedPath(); g.clip()
+    g.drawLinearGradient(CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [c(0xffffff, 0.6).cgColor, c(0xffffff, 0.08).cgColor, c(0xffffff, 0.16).cgColor] as CFArray, locations: [0, 0.5, 1])!, start: .zero, end: CGPoint(x: 0, y: 100), options: []); g.restoreGState()
     NSGraphicsContext.restoreGraphicsState(); return r.representation(using: .png, properties: [:])!
 }
 for s in [16, 32, 128, 256, 512] { try! draw(s).write(to: URL(fileURLWithPath: "\(out)/icon_\(s)x\(s).png")); try! draw(s * 2).write(to: URL(fileURLWithPath: "\(out)/icon_\(s)x\(s)@2x.png")) }
