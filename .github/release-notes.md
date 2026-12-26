@@ -1,11 +1,18 @@
-Onset 3.0.6 adds Gemini to the assistant and makes every control black and white. For the Mac app; the Windows app has not changed.
+Onset 3.0.7 is much smaller and stays away from your mouse and keyboard. It also brings the glass back to the notch, lets you call the assistant, and adds three Lock Screens for your music. For the Mac app; the Windows app has not changed.
 
 ## What's new
 
-- **Gemini in the assistant.** Connect Google's Gemini with your own key, next to Claude, ChatGPT and a free model on your Mac. Google has a free tier for some models, and may use what you send on it to improve its products
-- **Black and white controls.** Buttons, switches, sliders and symbols are black, white and gray, and what you choose turns white. The mountain behind the window keeps its colors, and so does everything of yours: covers, app icons, photos and wallpapers. A color you mixed yourself stays
-
-New to 3.0.5 too? It brought live wallpapers, the assistant, a new Face Unlock and a new settings window.
+- **A glass notch.** The open notch runs from black into the color of your wallpaper, and you see through the bottom of it
+- **A simpler notch.** It holds the shelf and a button that opens Onset. Music, timers, calendar, weather and the rest are on a new Today page in the window
+- **An assistant that costs your Mac nothing.** It works with Gemini or Ollama and your own key, and they do all the work on their own computers. Claude, ChatGPT and models on this Mac are gone
+- **Call your assistant.** With Gemini, press the phone button and talk. It listens, does what you ask, answers aloud and listens again until you hang up
+- **Three Lock Screens for your music.** The cover with lyrics under it, a dark stage with a large cover and lyrics beside it, or the album photo across the whole screen
+- **Only the essentials.** 18 tools instead of 75. Every mouse and keyboard tool is gone, and so are AI agent usage, which could keep a processor core busy, and many extras
+- **Face Unlock is gone.** The first start deletes the face and the Mac password Onset kept in the keychain
+- **Lighter on your Mac.** The moving wallpaper, rain and snow no longer make macOS blur the Dock and the menu bar again for every picture, and they rest while windows hide them
+- **Out of the way in games.** Onset draws nothing over a game and doesn't follow the pointer
+- **A new launcher shortcut**: Command, Shift and Space. Control and Command alone got in the way of games
+- **A new icon**, and a way back to the mountain behind Onset's window
 
 This version has not been run on an Apple silicon Mac yet.
 
