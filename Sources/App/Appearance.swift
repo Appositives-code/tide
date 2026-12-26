@@ -9,13 +9,14 @@ struct Swatch: View {
 struct SkinEditor: View {
     @Binding var skin: Skin
     var finishes: [Skin.Finish] = Skin.Finish.allCases
+    private func same(_ s: Skin) -> Bool { skin == s || s.finish == .system && skin.finish == .system }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) { ForEach(Skin.presets.filter { finishes.contains($0.1.finish) }, id: \.0) { n, s in
+            HStack(spacing: 8) { ForEach(([("Mountain", Skin(.system))] + Skin.presets).filter { finishes.contains($0.1.finish) }, id: \.0) { n, s in
                 Button { skin = s } label: { VStack(spacing: 4) {
-                    ZStack { if s.finish.glass { LinearGradient(colors: [.white.opacity(0.5), .gray.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing) } else { SkinFill(skin: s) } }.frame(width: 44, height: 28).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(skin == s ? Theme.accentDeep : .primary.opacity(0.18), lineWidth: skin == s ? 2 : 1))
-                    Text(n).font(.system(size: 10)).foregroundStyle(.secondary) } }.buttonStyle(.plain).accessibilityAddTraits(skin == s ? .isSelected : [])
+                    ZStack { if s.finish == .system { PeakPhoto() } else if s.finish.glass { LinearGradient(colors: [.white.opacity(0.5), .gray.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing) } else { SkinFill(skin: s) } }.frame(width: 58, height: 36).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(same(s) ? Theme.accentDeep : .primary.opacity(0.18), lineWidth: same(s) ? 2 : 1))
+                    Text(n).font(.system(size: 11)).foregroundStyle(same(s) ? .primary : .secondary) }.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(same(s) ? .isSelected : [])
             } }
             HStack { Text("Material").font(.system(size: 13)); Spacer(); Picker("Material", selection: $skin.finish) { ForEach(finishes) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 160, alignment: .trailing) }
             if skin.finish != .system {
@@ -43,8 +44,9 @@ struct AppearancePage: View {
     @ViewBuilder private var notch: some View {
         IslandStage { EmptyView() }
         Panel {
-            HStack { Text("Style").font(.headline); Spacer(); Picker("Style", selection: $p.look.style.animation(Theme.spring)) { ForEach(IslandStyle.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden().frame(width: 300, alignment: .trailing) }
+            HStack { Text("Style").font(.headline); Spacer(); Segments("Style", $p.look.style.animation(Theme.spring), IslandStyle.allCases.map { ($0, $0.title) }) }
             if p.look.liquid { slide("Depth", $p.look.depth, 0...1, "\(Int(p.look.depth * 100))%"); Text(p.look.style == .light ? "Lower is clearer. Higher is whiter, and easier to read on a busy wallpaper." : "Lower is clearer. Higher is darker, and easier to read on a busy wallpaper.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                if p.look.style == .glass, !p.look.bend { Toggle(isOn: $p.look.tinted) { label("Wallpaper's color", "The open notch runs from black at the top into the color of your wallpaper") } }
                 if Lens.ready { Toggle(isOn: $p.look.bend) { label("Clear, bending glass", "Uses a kind of macOS glass that Apple hasn't opened to apps. Off, or if macOS ever drops it, the notch uses the standard glass") } }
                 if p.look.style == .glass, !p.look.bend, LightMeter.ready { Toggle(isOn: $p.look.adapts) { label("Darker over bright windows", "Keeps words readable over a white page. Uses a part of macOS that Apple hasn't opened to apps") } } }
             if p.look.style == .custom { SkinEditor(skin: $p.look.skin, finishes: [.solid, .gradient, .moonlight, .clear, .frosted]) }
@@ -63,27 +65,12 @@ struct AppearancePage: View {
             Text("Edge").font(.headline)
             HStack { Text("Outline").font(.system(size: 13)); Spacer(); Picker("Outline", selection: $p.look.outline) { ForEach(Outline.allCases) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 160, alignment: .trailing) }
             if p.look.outline != .off { slide("Outline width", $p.look.outlineWidth, 0.5...3, String(format: "%.1f", p.look.outlineWidth)) }
-            Toggle("Shadow when open", isOn: $p.look.shadow).disabled(p.look.liquid && !Lens.on); Toggle(isOn: $p.look.coverGlow) { label("Color from the cover", "Lets the cover of what is playing color the open notch") }
-        }.toggleStyle(Trailing())
-        Panel {
-            Text("Volume and brightness").font(.headline)
-            HStack { Text("Style").font(.system(size: 13)); Spacer(); Picker("Style", selection: $p.look.hud) { ForEach(HUDStyle.allCases) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 160, alignment: .trailing) }
-            Toggle("Show the number", isOn: $p.look.hudNumber).disabled(p.look.hud == .icon || p.look.hud == .slim); Toggle(isOn: $p.look.overshoot) { label("Stretch at the end", "The notch gives a little when a level can't go further") }
-            Button("Try it") { Activities.shared.present(.level(.volume, Double(Volume.shared.level ?? 0.6), muted: false), for: 1.5) }.controlSize(.small)
-        }.toggleStyle(Trailing())
-        Panel {
-            Text("Activities").font(.headline)
-            HStack { Text("Music waveform").font(.system(size: 13)); Spacer(); Picker("Music waveform", selection: $p.look.wave) { ForEach(WaveStyle.allCases.filter { $0 != .live || SoundTap.supported }) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 190, alignment: .trailing) }
-            if p.look.wave == .live { Text("macOS asks to let Onset record system audio. The sound is measured for the bars and never kept.").font(.system(size: 11.5)).foregroundStyle(.secondary) }
-            HStack { Text("Headphones").font(.system(size: 13)); Spacer(); Picker("Headphones", selection: $p.look.ears) { ForEach(EarStyle.allCases) { Text($0.title).tag($0) } }.labelsHidden().frame(width: 190, alignment: .trailing) }
-            HStack { Text("Try it").font(.system(size: 13)); Spacer(); ForEach(EarKind.allCases) { k in Button(k.title) { var e = EarPower(); if k == .airPods { e.left = 84; e.right = 81; e.box = 62 } else { e.main = 76 }; Activities.shared.present(.ears(name: k.title, k, e, connected: true), for: 5) }.controlSize(.small) } }
-            Toggle(isOn: $p.look.duo) { label("Two at once", "A second activity, such as a timer while music plays, splits off into its own drop") }
+            Toggle("Shadow when open", isOn: $p.look.shadow).disabled(p.look.liquid && !Lens.on)
         }.toggleStyle(Trailing())
         Panel {
             Text("Motion").font(.headline)
             slide("Speed", Binding(get: { 0.8 - p.look.speed }, set: { p.look.speed = 0.8 - $0 }), 0.15...0.6, String(format: "%.2f s", p.look.speed)); slide("Bounce", $p.look.bounce, 0...0.5, "\(Int(p.look.bounce * 200))%"); slide("Open after", $p.look.hoverDelay, 0.05...1, String(format: "%.2f s", p.look.hoverDelay)); Toggle("Trackpad taps", isOn: $p.look.haptics); Toggle(isOn: $p.look.swipePages) { label("Swipe across to turn the page", "While the notch is open. When off, it changes the track on the Now page") }
         }.toggleStyle(Trailing())
-        TabArranger()
         Button("Restore the standard look") { p.look = NotchLook() }
     }
     @ViewBuilder private var bar: some View {
@@ -108,7 +95,7 @@ struct AppearancePage: View {
         Panel {
             Text("Dock size").font(.headline)
             slide("Size", $dock.size, DockTools.sizes, "\(Int(dock.size))"); Toggle("Grow icons under the pointer", isOn: $dock.magnify); if dock.magnify { slide("Largest size", $dock.magnifiedSize, DockTools.sizes, "\(Int(dock.magnifiedSize))") }
-            HStack { Text("Position").font(.system(size: 13)); Spacer(); Picker("Position", selection: $dock.edge) { Text("Left").tag("left"); Text("Bottom").tag("bottom"); Text("Right").tag("right") }.pickerStyle(.segmented).labelsHidden().frame(width: 200, alignment: .trailing) }
+            HStack { Text("Position").font(.system(size: 13)); Spacer(); Segments("Position", $dock.edge, [("left", "Left"), ("bottom", "Bottom"), ("right", "Right")]) }
             Toggle("Hide when not in use", isOn: $dock.autohide); Toggle("Show recent apps", isOn: $dock.recents)
             HStack { Text("The Dock restarts for a moment. Your windows stay open.").font(.system(size: 11.5)).foregroundStyle(.secondary); Spacer(); if dock.busy { ProgressView().controlSize(.small) }; Button("Apply") { dock.applyDock() }.buttonStyle(MainButton()).disabled(dock.busy) }
         }.toggleStyle(Trailing())
@@ -122,21 +109,4 @@ struct AppearancePage: View {
         Panel { Text("Onset's window").font(.headline); SkinEditor(skin: $p.windowSkin) }
         Text("macOS doesn't let apps restyle System Settings or other apps' windows, so this applies to Onset's own window. The launcher has its own background on the Launcher page.").font(.system(size: 12)).foregroundStyle(.secondary)
     }
-}
-struct TabArranger: View {
-    @ObservedObject var p = Prefs.shared
-    private var all: [NotchModel.Tab] { let f = p.look.tabOrder.compactMap(NotchModel.Tab.init(rawValue:)); return f + NotchModel.Tab.allCases.filter { !f.contains($0) } }
-    var body: some View {
-        Panel {
-            Text("Tabs").font(.headline)
-            ForEach(Array(all.enumerated()), id: \.element) { i, t in
-                HStack(spacing: 10) {
-                    Image(systemName: t.symbol).frame(width: 18).foregroundStyle(Theme.accentDeep); Text(t.title).font(.system(size: 13)); Spacer()
-                    move("chevron.up", "Move \(t.title) up", i, i - 1).disabled(i == 0); move("chevron.down", "Move \(t.title) down", i, i + 1).disabled(i == all.count - 1)
-                    Toggle(t.title, isOn: Binding(get: { !p.look.hiddenTabs.contains(t.rawValue) }, set: { on in if on { p.look.hiddenTabs.removeAll { $0 == t.rawValue } } else { p.look.hiddenTabs.append(t.rawValue) } })).labelsHidden().toggleStyle(Flip())
-                }
-            }
-        }
-    }
-    private func move(_ s: String, _ t: String, _ i: Int, _ j: Int) -> some View { Button { var l = all; l.swapAt(i, j); p.look.tabOrder = l.map(\.rawValue) } label: { Image(systemName: s).font(.system(size: 11)) }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(t) }
 }

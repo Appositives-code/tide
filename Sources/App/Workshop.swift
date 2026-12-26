@@ -41,43 +41,6 @@ enum Scripts {
     static var commands: [Command] { all().map { u in Command(id: "script:" + u.lastPathComponent, title: name(u), note: "Script", symbol: "terminal") { start(u) } } }
 }
 
-// MARK: New files
-
-/// Documents that can be made in the front Finder window. Files in the Templates folder join the list.
-enum Blank: String, CaseIterable {
-    case text, markdown, rich, word, web, table, json, shell
-    var title: String { ["text": "Text file", "markdown": "Markdown note", "rich": "Rich text document", "word": "Word document", "web": "Web page", "table": "Table (CSV)", "json": "JSON file", "shell": "Shell script"][rawValue]! }
-    var symbol: String { ["text": "doc.plaintext", "markdown": "text.alignleft", "rich": "doc.richtext", "word": "doc.text", "web": "globe", "table": "tablecells", "json": "curlybraces", "shell": "terminal"][rawValue]! }
-    var ext: String { ["text": "txt", "markdown": "md", "rich": "rtf", "word": "docx", "web": "html", "table": "csv", "json": "json", "shell": "sh"][rawValue]! }
-    var data: Data {
-        let empty = NSAttributedString(string: " ", attributes: [.font: NSFont.systemFont(ofSize: 12)]), all = NSRange(location: 0, length: 1)
-        switch self {
-        case .text, .table: return Data()
-        case .markdown: return Data("# \n".utf8)
-        case .rich: return (try? empty.data(from: all, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])) ?? Data()
-        case .word: return (try? empty.data(from: all, documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])) ?? Data()
-        case .web: return Data("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Untitled</title>\n</head>\n<body>\n\n</body>\n</html>\n".utf8)
-        case .json: return Data("{\n\n}\n".utf8)
-        case .shell: return Data("#!/bin/zsh\nset -e\n\n".utf8)
-        }
-    }
-    func make() { FinderHelp.put(data, "Untitled." + ext) }
-    static func copy(_ u: URL) { guard let d = try? Data(contentsOf: u) else { Banner.shared.show("That template can't be read", symbol: "exclamationmark.triangle"); return }; FinderHelp.put(d, u.lastPathComponent) }
-    static var commands: [Command] { allCases.map { b in Command(id: "blank:" + b.rawValue, title: "New \(b.title.prefix(1).lowercased() == "w" || b == .json || b == .markdown ? b.title : b.title.lowercased())", note: "In the front Finder window", symbol: b.symbol) { b.make() } } + OwnFolder.files(in: OwnFolder.templates.url).map { u in Command(id: "blank:/" + u.lastPathComponent, title: "New \(u.deletingPathExtension().lastPathComponent)", note: "Template", symbol: "doc.on.doc") { copy(u) } } }
-    /// A menu at the pointer with every kind.
-    static func choose() {
-        let m = NSMenu(); for b in allCases { m.addItem(Item(b.title, b.symbol) { b.make() }) }
-        let own = OwnFolder.files(in: OwnFolder.templates.url); if !own.isEmpty { m.addItem(.separator()); for u in own { let i = Item(u.deletingPathExtension().lastPathComponent, "doc.on.doc") { copy(u) }; m.addItem(i) } }
-        m.addItem(.separator()); m.addItem(Item("Add your own…", "folder") { OwnFolder.templates.show() }); m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-    private final class Item: NSMenuItem {
-        private let act: () -> Void
-        init(_ t: String, _ s: String, _ a: @escaping () -> Void) { act = a; super.init(title: t, action: #selector(go), keyEquivalent: ""); target = self; image = NSImage(systemSymbolName: s, accessibilityDescription: nil) }
-        required init(coder: NSCoder) { fatalError() }
-        @objc private func go() { act() }
-    }
-}
-
 // MARK: Chat downloads
 
 /// Files that chat apps left in Downloads. macOS notes which app each download came from.
@@ -186,19 +149,4 @@ final class SoundTake: NSObject, ObservableObject, SCStreamOutput, SCStreamDeleg
     func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of type: SCStreamOutputType) { if type == .audio { write(b, voice: false) } }
     func captureOutput(_ o: AVCaptureOutput, didOutput b: CMSampleBuffer, from c: AVCaptureConnection) { write(b, voice: true) }
     func stream(_ s: SCStream, didStopWithError e: Error) { DispatchQueue.main.async { self.stop() } }
-}
-
-// MARK: Pinching with a mouse
-
-/// Makes the trackpad's pinch out of turns of the wheel. macOS has no public way to do this, so the event's fields are filled in by number, and Command-plus is used instead unless this is chosen.
-enum Pinch {
-    private static var going = false, end: DispatchWorkItem?
-    static func event(_ amount: Double, phase: Int64) -> CGEvent? {
-        guard let e = CGEvent(source: nil), let kind = CGEventType(rawValue: 29), let sort = CGEventField(rawValue: 110), let size = CGEventField(rawValue: 113), let part = CGEventField(rawValue: 132) else { return nil }
-        e.type = kind; e.setIntegerValueField(sort, value: 8); e.setDoubleValueField(size, value: amount); e.setIntegerValueField(part, value: phase); return e
-    }
-    static func turn(_ d: Double) {
-        if !going { going = true; event(0, phase: 1)?.post(tap: .cghidEventTap) }; event(max(-0.3, min(0.3, d * 0.06)), phase: 2)?.post(tap: .cghidEventTap)
-        end?.cancel(); let w = DispatchWorkItem { going = false; event(0, phase: 4)?.post(tap: .cghidEventTap) }; end = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: w)
-    }
 }

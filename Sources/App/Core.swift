@@ -34,7 +34,7 @@ final class Prefs: ObservableObject {
     static let shared = Prefs()
     private let d = UserDefaults.standard
     @Published var openOnHover: Bool { didSet { d.set(openOnHover, forKey: "openOnHover") } }
-    @Published var replaceHUD: Bool { didSet { d.set(replaceHUD, forKey: "replaceHUD"); KeyTap.shared.refresh() } }
+    @Published var replaceHUD: Bool { didSet { d.set(replaceHUD, forKey: "replaceHUD") } }
     @Published var showMedia: Bool { didSet { d.set(showMedia, forKey: "showMedia") } }
     @Published var idleLeft: Readout { didSet { d.set(idleLeft.rawValue, forKey: "idleLeft") } }
     @Published var idleRight: Readout { didSet { d.set(idleRight.rawValue, forKey: "idleRight") } }
@@ -77,7 +77,7 @@ final class Prefs: ObservableObject {
 
     private init() {
         look = NotchLook.saved(d); bar = BarLook.saved(d); windowSkin = Saved.read("windowSkin", Skin(.system), d).warmed
-        launch = LaunchPrefs.saved(d); convert = Saved.read("convert", ConvertPrefs(), d); lock = Saved.read("lock", LockPrefs(), d)
+        launch = LaunchPrefs.saved(d); convert = Saved.read("convert", ConvertPrefs(), d); lock = LockPrefs.saved(d)
         d.register(defaults: ["openOnHover": true, "replaceHUD": true, "showMedia": true, "showStats": true,
                               "showDevices": true, "deviceBattery": true, "showPower": true, "showFocus": true, "showCalendar": true,
                               "heatAlerts": true, "lockScreen": true, "allDisplays": false, "hideFullscreen": true,
@@ -180,6 +180,24 @@ enum Transient: Equatable {
     }
 }
 
+extension Transient {
+    /// The words and symbol for the small card near the bottom of the screen. The notch shows no alerts, and what macOS already says itself is left out.
+    var card: (String, String)? {
+        switch self {
+        case .lowBattery(let p): return ("Battery at \(p)%", "battery.25percent")
+        case .charged(let p): return ("Charged to \(p)%, you can unplug", "battery.75percent")
+        case .heat(let t): return ("Your Mac is hot, \(Prefs.shared.temp(t, digits: 0))", "thermometer.high")
+        case .event(let t, let m): return ("\(t) in \(m) min", "calendar")
+        case .timerDone: return ("Time's up", "timer")
+        case .update(let v): return ("Onset \(v) is ready", "arrow.down.circle")
+        case .converted(let n, let f): return (f > 0 ? "\(n), \(f) not converted" : n, "arrow.triangle.2.circlepath")
+        case .mic(let m): return (m ? "Microphone off" : "Microphone on", m ? "mic.slash.fill" : "mic.fill")
+        case .notice(let s, let a, let b, _): return (b.isEmpty ? a : "\(a), \(b)", s)
+        case .level, .power, .device, .ears, .focus, .lock, .message: return nil
+        }
+    }
+}
+
 final class Activities: ObservableObject {
     static let shared = Activities()
     @Published private(set) var current: Transient?
@@ -192,6 +210,7 @@ final class Activities: ObservableObject {
         DispatchQueue.main.async {
             // While locked, show nothing that reveals names or schedules.
             if self.locked { switch t { case .device, .ears, .event, .focus, .message, .converted, .notice: return; default: break } }
+            if !self.locked, !KeyTap.quiet, let c = t.card { Banner.shared.show(c.0, symbol: c.1) }
             self.token += 1; let mine = self.token
             withAnimation(Theme.spring) { self.current = t }
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {

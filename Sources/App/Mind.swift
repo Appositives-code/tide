@@ -1,18 +1,20 @@
 import AppKit
 import EventKit
 
-/// Who answers the assistant.
+/// Who answers the assistant. Both do all the work on their own computers, so this Mac does none of it.
 enum Maker: String, Codable, CaseIterable, Identifiable {
-    case none, claude, openai, gemini, ollama
+    /// Ollama has a new name here, because it used to mean a model on this Mac, without a key.
+    case none, gemini, ollama = "ollama-online"
     var id: String { rawValue }
-    static let real: [Maker] = [.claude, .openai, .gemini, .ollama]
-    var title: String { ["none": "Nobody", "claude": "Claude", "openai": "ChatGPT", "gemini": "Gemini", "ollama": "This Mac"][rawValue]! }
-    var note: String { ["none": "", "claude": "By Anthropic", "openai": "By OpenAI", "gemini": "By Google", "ollama": "Free, with Ollama"][rawValue]! }
-    var symbol: String { ["none": "circle.slash", "claude": "sparkle", "openai": "bubble.left.and.text.bubble.right", "gemini": "diamond", "ollama": "laptopcomputer"][rawValue]! }
-    var keyed: Bool { self != .none && self != .ollama }
-    var base: String { ["none": "", "claude": "https://api.anthropic.com/v1/", "openai": "https://api.openai.com/v1/", "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/", "ollama": "http://localhost:11434/v1/"][rawValue]! }
-    /// Where to get a key, or the app that runs models here.
-    var page: URL? { URL(string: ["claude": "https://platform.claude.com/settings/keys", "openai": "https://platform.openai.com/api-keys", "gemini": "https://aistudio.google.com/apikey", "ollama": "https://ollama.com/download"][rawValue] ?? "") }
+    static let real: [Maker] = [.gemini, .ollama]
+    var title: String { switch self { case .none: return "Nobody"; case .gemini: return "Gemini"; case .ollama: return "Ollama" } }
+    var note: String { switch self { case .none: return ""; case .gemini: return "By Google, with a free tier"; case .ollama: return "Open models, online" } }
+    var symbol: String { switch self { case .none: return "circle.slash"; case .gemini: return "diamond"; case .ollama: return "cloud" } }
+    var base: String { switch self { case .none: return ""; case .gemini: return "https://generativelanguage.googleapis.com/v1beta/openai/"; case .ollama: return "https://ollama.com/v1/" } }
+    /// Only Google also listens and speaks.
+    var speaks: Bool { self == .gemini }
+    /// Where to get a key.
+    var page: URL? { switch self { case .none: return nil; case .gemini: return URL(string: "https://aistudio.google.com/apikey"); case .ollama: return URL(string: "https://ollama.com/settings/keys") } }
 }
 struct MindModel: Codable, Equatable, Identifiable { var id: String, name: String }
 struct MindPrefs: Codable, Equatable {
@@ -21,7 +23,7 @@ struct MindPrefs: Codable, Equatable {
     var name: String { models.first { $0.id == model }?.name ?? model }
 }
 
-/// What goes over the wire, and what comes back. Claude has its own language; the others share one.
+/// What goes over the wire, and what comes back. Both speak the same language.
 enum Wire {
     struct Trouble: Error, Equatable { let said: String }
     struct Call { let id: String, name: String, input: [String: Any] }
@@ -29,17 +31,20 @@ enum Wire {
     struct Reply { var text = "", calls: [Call] = [], raw: [String: Any] = [:] }
     /// Nothing is kept on disk, neither questions nor answers.
     static var session: URLSession = { let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = 120; c.urlCache = nil; c.httpCookieStorage = nil; return URLSession(configuration: c) }()
-    static func request(_ m: Maker, _ path: String, key: String?, _ body: [String: Any]? = nil) -> URLRequest {
-        var r = URLRequest(url: URL(string: m.base + path)!); r.setValue("Onset", forHTTPHeaderField: "User-Agent")
-        if m == .claude { r.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version"); if let k = key { r.setValue(k, forHTTPHeaderField: "x-api-key") } } else if let k = key { r.setValue("Bearer " + k, forHTTPHeaderField: "Authorization") }
-        if let b = body { r.httpMethod = "POST"; r.setValue("application/json", forHTTPHeaderField: "Content-Type"); r.httpBody = try? JSONSerialization.data(withJSONObject: b); if b["fallbacks"] != nil { r.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta") } }
-        return r
+    static func request(_ m: Maker, _ path: String, key: String, _ body: [String: Any]? = nil) -> URLRequest {
+        var r = URLRequest(url: URL(string: path.hasPrefix("https:") ? path : m.base + path)!); r.setValue("Onset", forHTTPHeaderField: "User-Agent"); r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        if let b = body { fill(&r, b) }; return r
     }
+    /// Google's own form, which listening and speaking need.
+    static func google(_ model: String, _ what: String, key: String, _ body: [String: Any]) -> URLRequest {
+        var r = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):\(what)")!); r.setValue("Onset", forHTTPHeaderField: "User-Agent"); r.setValue(key, forHTTPHeaderField: "x-goog-api-key"); r.timeoutInterval = 30; fill(&r, body); return r
+    }
+    private static func fill(_ r: inout URLRequest, _ b: [String: Any]) { r.httpMethod = "POST"; r.setValue("application/json", forHTTPHeaderField: "Content-Type"); r.httpBody = try? JSONSerialization.data(withJSONObject: b) }
     static func ask(_ m: Maker, _ r: URLRequest) async throws -> [String: Any] {
         let d: Data, a: URLResponse
         do { (d, a) = try await session.data(for: r) } catch is CancellationError { throw CancellationError() } catch let e as URLError {
             if e.code == .cancelled { throw CancellationError() }
-            throw Trouble(said: m == .ollama ? "Ollama isn't running. Open it and try again." : e.code == .timedOut ? "\(m.title) took too long to answer. Try again." : "\(m.title) can't be reached. Check your internet connection.")
+            throw Trouble(said: e.code == .timedOut ? "\(m.title) took too long to answer. Try again." : "\(m.title) can't be reached. Check your internet connection.")
         }
         let code = (a as? HTTPURLResponse)?.statusCode ?? 0, any = try? JSONSerialization.jsonObject(with: d)
         let o = any as? [String: Any] ?? (any as? [[String: Any]])?.first // Google puts what went wrong in a list
@@ -65,66 +70,40 @@ enum Wire {
 
     // MARK: Models
 
+    /// Where the list of models is.
+    static func list(_ m: Maker) -> String { m == .ollama ? "https://ollama.com/api/tags" : "models" }
     static func models(_ m: Maker, _ o: [String: Any]) -> [MindModel] {
-        let l = o["data"] as? [[String: Any]] ?? []
-        switch m {
-        case .claude: return l.compactMap { d in (d["id"] as? String).map { MindModel(id: $0, name: d["display_name"] as? String ?? $0) } }
-        case .openai:
-            // Their list also holds models for pictures, sound and search, which can't use tools.
-            let not = ["audio", "realtime", "image", "tts", "transcribe", "search", "instruct", "embedding", "codex", "live"]
-            return l.sorted { ($0["created"] as? Double ?? 0) > ($1["created"] as? Double ?? 0) }.compactMap { $0["id"] as? String }.filter { i in (i.hasPrefix("gpt-") || i.range(of: "^o[0-9]", options: .regularExpression) != nil) && !not.contains { i.contains($0) } }.map { MindModel(id: $0, name: $0.replacingOccurrences(of: "gpt-", with: "GPT-")) }
-        case .gemini:
-            // Their list also holds models for pictures, sound, video and robots.
-            let not = ["image", "banana", "tts", "live", "audio", "transcribe", "translate", "embedding", "decision", "omni", "robotics", "computer", "research"]
-            return l.compactMap { ($0["id"] as? String)?.replacingOccurrences(of: "models/", with: "") }.filter { i in i.hasPrefix("gemini-") && !not.contains { i.contains($0) } }
-                .sorted { $0.compare($1, options: .numeric) == .orderedDescending }.map { MindModel(id: $0, name: $0.replacingOccurrences(of: "-", with: " ").capitalized) }
-        default: return l.compactMap { $0["id"] as? String }.sorted().map { MindModel(id: $0, name: $0) }
-        }
+        if m == .ollama { return (o["models"] as? [[String: Any]] ?? []).filter { ($0["capabilities"] as? [String])?.contains("tools") == true }.compactMap { $0["name"] as? String }.sorted().map { MindModel(id: $0, name: $0) } }
+        // Google's list also holds models for pictures, sound, video and robots.
+        let not = ["image", "banana", "tts", "live", "audio", "transcribe", "translate", "embedding", "decision", "omni", "robotics", "computer", "research"]
+        return (o["data"] as? [[String: Any]] ?? []).compactMap { ($0["id"] as? String)?.replacingOccurrences(of: "models/", with: "") }.filter { i in i.hasPrefix("gemini-") && !not.contains { i.contains($0) } }
+            .sorted { $0.compare($1, options: .numeric) == .orderedDescending }.map { MindModel(id: $0, name: $0.replacingOccurrences(of: "-", with: " ").capitalized) }
     }
     static func usual(_ m: Maker, _ l: [MindModel]) -> String {
-        // For Gemini, one that Google also offers without paying.
-        let best = m == .claude ? ["claude-opus-5-6"] : m == .gemini ? ["gemini-helium", "gemini-3.8-flash", "gemini-flash-latest"] : []
+        // For Gemini, one that Google also offers without paying. For Ollama, a cheap one that is good with tools.
+        let best = m == .gemini ? ["gemini-helium", "gemini-3.8-flash", "gemini-flash-latest"] : ["gpt-oss:120b", "gemma4:31b"]
         return best.first { b in l.contains { $0.id == b } } ?? l.first?.id ?? ""
     }
 
     // MARK: Questions and answers
 
-    /// These think before they answer, and a small request needs little of it.
-    static func eager(_ id: String) -> Bool { ["claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5"].contains { id.hasPrefix($0) } }
-    /// These can hand a question they decline to another model by themselves.
-    static let backed: Set<String> = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"]
     static func body(_ m: Maker, _ model: String, system: String, talk: [[String: Any]], skills: [Skill]) -> [String: Any] {
-        if m == .claude {
-            var b: [String: Any] = ["model": model, "max_tokens": 16000, "system": system, "messages": talk, "tools": skills.map { ["name": $0.id, "description": $0.what, "input_schema": $0.schema] as [String: Any] }]
-            if eager(model) { b["output_config"] = ["effort": "low"] }; if backed.contains(model) { b["fallbacks"] = "default" }; return b
-        }
-        var b: [String: Any] = ["model": model, "messages": [["role": "system", "content": system]] + talk, "tools": skills.map { s in
+        // They think before they answer, and a small request needs little of it.
+        ["model": model, "reasoning_effort": "low", "messages": [["role": "system", "content": system]] + talk, "tools": skills.map { s in
             var f: [String: Any] = ["name": s.id, "description": s.what, "parameters": s.schema]
             // Google's own form of these knows fewer words, and none for "nothing to fill in".
             if m == .gemini { var p = s.schema; p["additionalProperties"] = nil; f["parameters"] = s.parts.isEmpty ? nil : p }
             return ["type": "function", "function": f] as [String: Any] }]
-        if m == .gemini { b["reasoning_effort"] = "low" }; return b
     }
     static func reply(_ m: Maker, _ o: [String: Any]) throws -> Reply {
-        var r = Reply(); let bad = Trouble(said: "\(m.title) gave an answer Onset can't read.")
-        if m == .claude {
-            guard let c = o["content"] as? [[String: Any]], let stop = o["stop_reason"] as? String else { throw bad }
-            if stop == "refusal" { throw Trouble(said: "\(m.title) won't help with that.") }; if stop == "max_tokens" { throw Trouble(said: "The answer was too long. Ask for something shorter.") }
-            r.raw = ["role": "assistant", "content": c]; r.text = c.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(separator: "\n")
-            if stop == "tool_use" { r.calls = c.filter { $0["type"] as? String == "tool_use" }.compactMap { b in guard let i = b["id"] as? String, let n = b["name"] as? String else { return nil }; return Call(id: i, name: n, input: b["input"] as? [String: Any] ?? [:]) } }
-        } else {
-            guard let c = (o["choices"] as? [[String: Any]])?.first, let g = c["message"] as? [String: Any] else { throw bad }
-            if c["finish_reason"] as? String == "length" { throw Trouble(said: "The answer was too long. Ask for something shorter.") }
-            r.raw = g; r.text = g["content"] as? String ?? g["refusal"] as? String ?? ""
-            r.calls = (g["tool_calls"] as? [[String: Any]] ?? []).compactMap { b in guard let i = b["id"] as? String, let f = b["function"] as? [String: Any], let n = f["name"] as? String else { return nil }
-                return Call(id: i, name: n, input: (f["arguments"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any] ?? f["arguments"] as? [String: Any] ?? [:]) }
-        }
-        r.text = r.text.trimmingCharacters(in: .whitespacesAndNewlines); return r
+        guard let c = (o["choices"] as? [[String: Any]])?.first, let g = c["message"] as? [String: Any] else { throw Trouble(said: "\(m.title) gave an answer Onset can't read.") }
+        if c["finish_reason"] as? String == "length" { throw Trouble(said: "The answer was too long. Ask for something shorter.") }
+        var r = Reply(); r.raw = g; r.text = (g["content"] as? String ?? g["refusal"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        r.calls = (g["tool_calls"] as? [[String: Any]] ?? []).compactMap { b in guard let i = b["id"] as? String, let f = b["function"] as? [String: Any], let n = f["name"] as? String else { return nil }
+            return Call(id: i, name: n, input: (f["arguments"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any] ?? f["arguments"] as? [String: Any] ?? [:]) }
+        return r
     }
-    static func results(_ m: Maker, _ l: [(id: String, text: String, failed: Bool)]) -> [[String: Any]] {
-        m == .claude ? [["role": "user", "content": l.map { x in var d: [String: Any] = ["type": "tool_result", "tool_use_id": x.id, "content": x.text]; if x.failed { d["is_error"] = true }; return d }]]
-            : l.map { ["role": "tool", "tool_call_id": $0.id, "content": ($0.failed ? "Failed: " : "") + $0.text] }
-    }
+    static func results(_ l: [(id: String, text: String, failed: Bool)]) -> [[String: Any]] { l.map { ["role": "tool", "tool_call_id": $0.id, "content": ($0.failed ? "Failed: " : "") + $0.text] } }
 }
 
 /// One thing the assistant may do. Everything it can do is in this list, and nothing else.
@@ -196,16 +175,14 @@ struct Skill: Identifiable {
             Skill(id: "write_email", what: "Write a complete email and open it as a draft in the default mail app. The person reads it and presses Send.", parts: [.init(name: "to", kind: .text, what: "Email addresses, separated by commas. Leave it out when you don't know the address; never guess one.", must: false), .init(name: "subject", kind: .text, what: "The subject"), .init(name: "body", kind: .text, what: "The whole message, as plain text")], doing: { "Writing “\($0.text("subject"))”" }) { i in
                 guard let u = letter(to: i.text("to"), i.text("subject"), i.text("body")), NSWorkspace.shared.open(u) else { throw Wrong(said: "The mail app didn't open") }; return "The draft is open. It has not been sent." },
             Skill(id: "write_here", what: "Type text where the cursor is in the app the person was using, such as a reply in a chat or a paragraph in a document. Use it when they say to write something here.", parts: [.init(name: "text", kind: .text, what: "Exactly what to type")], doing: { _ in "Writing it" }) { i in
-                guard AXIsProcessTrusted() else { KeyTap.ask(); throw Wrong(said: "Onset needs Accessibility access to type in other apps") }; Assistant.shared.hide(); try await Task.sleep(nanoseconds: 180_000_000); Clipboard.shared.pasteWords(i.text("text")); return "Typed it" },
+                guard AXIsProcessTrusted() else { KeyTap.ask(); throw Wrong(said: "Onset needs Accessibility access to type in other apps") }; Assistant.shared.stepAside(); try await Task.sleep(nanoseconds: 180_000_000); Clipboard.shared.pasteWords(i.text("text")); return "Typed it" },
             Skill(id: "copy_text", what: "Put text on the clipboard.", parts: [.init(name: "text", kind: .text, what: "The text")], doing: { _ in "Copying" }) { i in NSPasteboard.general.clearContents(); NSPasteboard.general.setString(i.text("text"), forType: .string); return "Copied" },
-            Skill(id: "add_note", what: "Save a note in Onset's scratchpad.", parts: [.init(name: "text", kind: .text, what: "The note")], doing: { _ in "Saving a note" }) { i in
-                let t = Tools.shared; if t.tools.notes.count == 1, t.tools.notes[0].text.isEmpty { t.tools.notes[0].text = i.text("text") } else { t.tools.notes.append(.init(text: i.text("text"))) }; return "Saved in the scratchpad" },
             Skill(id: "add_event", what: "Add an event to the person's calendar.", parts: [.init(name: "title", kind: .text, what: "The title"), .init(name: "start", kind: .text, what: "Local start time as 2026-01-31T14:30"), .init(name: "minutes", kind: .number, what: "How long it lasts"), .init(name: "place", kind: .text, what: "Where", must: false)], doing: { "Adding “\($0.text("title"))”" }, asks: { i in when(i.text("start")).map { "Add “\(i.text("title"))” on \(say($0))?" } }) { i in
                 guard let d = when(i.text("start")) else { throw Wrong(said: "start has to look like 2026-01-31T14:30") }; let m = min(20160, max(1, i.number("minutes")))
                 try await CalendarStore.shared.add(i.text("title"), d, d.addingTimeInterval(m * 60), i.text("place")); return "Added on \(say(d))" },
             Skill(id: "read_calendar", what: "Read the person's calendar events for the coming days.", parts: [.init(name: "days", kind: .number, what: "How many days, from 1 to 14")], doing: { _ in "Looking at your calendar" }) { i in
                 let l = try await CalendarStore.shared.next(days: Int(min(14, max(1, i.number("days"))))); return l.isEmpty ? "Nothing planned" : l.map { "\($0.title): \($0.allDay ? "all day, " + $0.start.formatted(date: .abbreviated, time: .omitted) : say($0.start) + " to " + say($0.end))\($0.place.isEmpty ? "" : ", at " + $0.place)" }.joined(separator: "\n") },
-            Skill(id: "set_timer", what: "Start a countdown in the notch.", parts: [.init(name: "minutes", kind: .number, what: "How many minutes. Parts of a minute are fine.")], doing: { "Setting a timer for \(Countdown.clock($0.number("minutes") * 60))" }) { i in
+            Skill(id: "set_timer", what: "Start a countdown.", parts: [.init(name: "minutes", kind: .number, what: "How many minutes. Parts of a minute are fine.")], doing: { "Setting a timer for \(Countdown.clock($0.number("minutes") * 60))" }) { i in
                 let s = i.number("minutes") * 60; guard s >= 1, s <= 86400 else { throw Wrong(said: "A timer runs from one second to one day") }; Countdown.shared.start(s); return "Running" },
             Skill(id: "control_music", what: "Control the music or video that is playing.", parts: [.init(name: "action", kind: .one(["play_or_pause", "next", "previous"]), what: "What to do")], doing: { _ in "Music" }) { i in
                 Media.shared.send(i.text("action") == "next" ? .next : i.text("action") == "previous" ? .previous : .toggle); return "Done" },
@@ -220,7 +197,7 @@ struct Skill: Identifiable {
                 let u = URL(fileURLWithPath: (i.text("path") as NSString).expandingTildeInPath).resolvingSymlinksInPath(); guard FileManager.default.fileExists(atPath: u.path) else { throw Wrong(said: "There is no file there") }
                 guard safe(u) else { throw Wrong(said: "Onset only opens documents and folders this way, never apps or scripts") }; NSWorkspace.shared.open(u); return "Opened" }]
         let a = acts; if !a.isEmpty { l.append(Skill(id: "onset_action", what: "Run one of Onset's own actions, such as moving the front window or taking a screenshot. " + a.map { "\($0.id): \($0.title)" }.joined(separator: "; "), parts: [.init(name: "action", kind: .one(a.map(\.id)), what: "Which one")], doing: { i in a.first { $0.id == i.text("action") }?.title ?? "Working" }, asks: { i in i.text("action").hasPrefix("quit.") || i.text("action") == "screen.off" ? (a.first { $0.id == i.text("action") }?.title ?? "Do it") + "?" : nil }) { i in
-            guard let x = a.first(where: { $0.id == i.text("action") }) else { throw Wrong(said: "There is no such action") }; Assistant.shared.hide(); try await Task.sleep(nanoseconds: 180_000_000); x.run(); return "Done" }) }
+            guard let x = a.first(where: { $0.id == i.text("action") }) else { throw Wrong(said: "There is no such action") }; Assistant.shared.stepAside(); try await Task.sleep(nanoseconds: 180_000_000); x.run(); return "Done" }) }
         return l
     }
     private static func onset_run_out(_ p: String, _ a: [String]) -> Data { Data(String(decoding: Onset.run(p, a).out, as: UTF8.self).utf8) }

@@ -13,8 +13,8 @@ enum Island {
     static let wide: CGFloat = 345, low: CGFloat = 150, tall: CGFloat = 311
     /// Space around the contents and the corner that goes with it. What sits inside is rounded by the difference, so the corners nest.
     static let pad: CGFloat = 16, corner: CGFloat = 36, inner: CGFloat = corner - pad
-    /// The row of page icons along the bottom of the open island, the space over it, and the space above and below everything.
-    static let strip: CGFloat = 24, stripGap: CGFloat = 8, head: CGFloat = 14, foot: CGFloat = 10
+    /// The button along the bottom of the open island, the space over it, and the space above and below everything.
+    static let strip: CGFloat = 32, stripGap: CGFloat = 10, head: CGFloat = 14, foot: CGFloat = 10
     /// The most a page can take, with the row under it.
     static let full: CGFloat = tall - head - foot - strip - stripGap
     /// How close two pieces of glass come before they run together.
@@ -50,16 +50,13 @@ enum Island {
         case .now: return Media.shared.track == nil || Lyrics.shared.lines.isEmpty && !UpNext.shared.open ? 114 : 208
         case .calendar: return CalendarStore.shared.authorized ? full : 122
         case .inbox: return KeyTap.trusted && !(Inbox.shared.notes.isEmpty && Inbox.shared.badges.isEmpty) ? 240 : 122
-        case .shelf: return !Prefs.shared.clipboardOn ? 204 : Clipboard.shared.clips.isEmpty ? 160 : full
+        case .shelf: return 112
         case .convert: return ConvertDesk.shared.files.isEmpty && Jobs.shared.list.isEmpty ? 162 : full
         case .timer: return Stopwatch.shared.active && !Stopwatch.shared.laps.isEmpty ? 206 : 122
         case .activity: return 196
-        case .power: return (Battery.shared.devices.isEmpty ? 158 : 186) + (EarModes.shared.name == nil ? 0 : 38)
+        case .power: return (Battery.shared.devices.isEmpty ? 158 : 186)
         case .tools: return 188
-        case .agents: return min(full, max(118, CGFloat(Agents.shared.bots.count) * 53 + 20))
-        case .notes: return full
-        case .mixer: return Mixer.shared.quiet ? 118 : min(full, CGFloat(Mixer.shared.apps.count + 1) * 42 + 40 + (EarModes.shared.name == nil ? 0 : 38))
-        case .camera: return (wide - pad * 2) * 9 / 16
+        case .mixer: return Mixer.shared.quiet ? 118 : min(full, CGFloat(Mixer.shared.apps.count + 1) * 42 + 40)
         case .weather: return Weather.shared.report == nil ? 118 : Weather.shared.detail ? 178 : 158
         }
     }
@@ -98,8 +95,6 @@ extension NotchLook {
         let stops: [(Double, Double)] = style == .light ? [(0.72, 0), (0.55, 0.5), (0.40, 1)] : [(1, 0), (0.99, 0.30), (0.84, 0.50), (0.58, 0.74), (0.38, 1)]
         return Gradient(stops: stops.map { .init(color: c.opacity(min(1, $0.0 + (d - 0.5) * 0.9 * $0.1)), location: $0.1) })
     }
-    /// Laid over the veil when there is something bright behind it, so words stay readable down to the lower edge.
-    static let shade = Gradient(stops: [(1, 0), (0.90, 0.50), (0.62, 0.74), (0.58, 1)].map { .init(color: .black.opacity($0.0), location: $0.1) })
 }
 
 /// A rounded shape that floats below the edge, or one that hangs from it and flares out where it meets a real notch.
@@ -222,9 +217,9 @@ extension View {
     /// The system's own glass in a shape, or its nearest material before macOS 26. Off, it costs nothing.
     @ViewBuilder func liquid(_ on: Bool, _ s: Cutout, light: Bool) -> some View {
         // Only as large as the island is right now, because macOS blurs everything under it at every step.
-        // The brighter frost takes its color from the desktop, and the veil over it darkens it from the top.
+        // Clear glass, which bends the light at its rim and lets the desktop through. The veil over it darkens it from the top.
         // Before macOS 26 a material may blend only with its own window, so those versions get the older view, which always blends with the desktop.
-        background(alignment: .top) { if on { Group { if #available(macOS 26.0, *), !Effects.plain { s.shape.fill(.ultraThinMaterial).environment(\.colorScheme, .light) } else { Frost(light: light).clipShape(s.shape) } }.frame(width: s.size.width, height: s.size.height) } }
+        background(alignment: .top) { if on { Group { if #available(macOS 26.0, *), !Effects.plain { Color.clear.glassEffect(.clear, in: s.shape) } else { Frost(light: light).clipShape(s.shape) } }.frame(width: s.size.width, height: s.size.height) } }
     }
 }
 
@@ -266,6 +261,8 @@ struct IslandBody<C: View, O: View>: View, Animatable {
     let shade: Double
     /// Open, or showing something to read.
     let grown: Bool
+    /// The wallpaper's color.
+    var tint: RGB?
     @ViewBuilder var content: C
     private let mark: Int = { stillMarks += 1; return stillMarks }()
     /// Lines along the edge. They are part of the glass, because macOS lifts glass above anything laid over it.
@@ -285,8 +282,7 @@ struct IslandBody<C: View, O: View>: View, Animatable {
             else if on { Group {
                 if clear {
                     // Plain gradients, cut to shape by the hole around everything. A shape filled with one is painted by the processor at every step, and the movement stutters.
-                    LinearGradient(gradient: look.veil, startPoint: .top, endPoint: .bottom)
-                    if look.style == .glass, shade > 0 { LinearGradient(gradient: NotchLook.shade, startPoint: .top, endPoint: .bottom).opacity(shade) }
+                    LinearGradient(gradient: look.style == .glass ? look.melt(tint, bright: shade) : look.veil, startPoint: .top, endPoint: .bottom)
                 }
                 else { SkinFill(skin: look.style == .light ? Skin(.solid, RGB(hex: 0xf5f5f5), light: true) : look.style == .glass ? Skin(.solid) : look.face).clipShape(shape) }
             }.frame(width: w, height: h).transition(.identity) }
@@ -327,37 +323,6 @@ struct DawnLine: View {
             guard !Island.calm else { return }
             withAnimation(.easeOut(duration: 0.22)) { swell = 1 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { withAnimation(.easeOut(duration: 0.9)) { swell = 0 } }
-        }
-    }
-}
-
-/// The pages, in a row along the bottom of the open island, the most useful first. The chosen one sits in a soft pill that slides between them.
-struct PageStrip: View {
-    @ObservedObject var model: NotchModel
-    @ObservedObject var prefs = Prefs.shared
-    @ObservedObject var tools = Tools.shared
-    @ObservedObject var inbox = Inbox.shared
-    var body: some View {
-        let tabs = NotchModel.Tab.shown(prefs.look), roomy = tabs.count <= 11
-        HStack(spacing: 0) {
-            ForEach(tabs, id: \.self) { t in
-                let on = model.tab == t
-                Button { model.pick(t); Haptic.tap() } label: {
-                    Image(systemName: t == .inbox && inbox.unseen > 0 ? "bell.badge.fill" : t.symbol).font(.system(size: roomy ? 13 : 11.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? Theme.accent : Theme.ink.opacity(0.72))
-                        .frame(maxWidth: .infinity).frame(height: Island.strip).contentShape(Rectangle())
-                }.buttonStyle(.plain).help(t.title).accessibilityLabel(t.title).accessibilityAddTraits(on ? .isSelected : []).onHover { model.ready($0 ? t : nil) }
-            }
-        }
-        .background { marker(tabs) { Capsule().fill(Theme.ink.opacity(0.14)) } }
-        .frame(height: Island.strip)
-    }
-    /// One pill that slides to the chosen page.
-    @ViewBuilder private func marker<P: View>(_ tabs: [NotchModel.Tab], @ViewBuilder _ pill: () -> P) -> some View {
-        if let i = tabs.firstIndex(of: model.tab) {
-            let p = pill()
-            GeometryReader { g in let w = g.size.width / CGFloat(tabs.count)
-                p.frame(width: min(w, 46), height: Island.strip).position(x: w * (CGFloat(i) + 0.5), y: Island.strip / 2).animation(Theme.spring, value: i)
-            }.allowsHitTesting(false)
         }
     }
 }

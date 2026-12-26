@@ -8,6 +8,8 @@ import SwiftUI
 final class Shelf: ObservableObject {
     static let shared = Shelf()
     @Published private(set) var files: [URL] = []
+    /// For pictures, without touching what is really kept.
+    func pose(_ l: [URL]) { files = l }
     private let store: UserDefaults?
     init(store: UserDefaults? = .standard) {
         self.store = store

@@ -11,7 +11,7 @@ final class Awake: ObservableObject {
     @Published private(set) var byRule = false
     /// When the rules stopped being met.
     private var unmet: Date?
-    private var timer: Timer?, jiggled = Date(), lid = false, running = false
+    private var timer: Timer?, lid = false, running = false
     static var onPower: Bool { guard let i = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { return false }; return IOPSGetProvidingPowerSourceType(i)?.takeUnretainedValue() as String? == kIOPSACPowerValue }
     static var external: Bool { var n: UInt32 = 0, ids = [CGDirectDisplayID](repeating: 0, count: 16); CGGetOnlineDisplayList(16, &ids, &n); return ids.prefix(Int(n)).contains { CGDisplayIsBuiltin($0) == 0 } }
     func refresh() {
@@ -39,9 +39,6 @@ final class Awake: ObservableObject {
         } else if byRule { byRule = false; p.setAwake(false) }
         // An empty battery in a closed bag is worse than a sleeping Mac.
         setLid(e.lid && p.awake && p.installed && (Self.onPower || !Battery.shared.present || Battery.shared.percent > 15))
-        if e.jiggle, p.awake, Date().timeIntervalSince(jiggled) > Double(max(1, e.jiggleMinutes)) * 60 {
-            jiggled = Date(); if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 50, let m = CGEvent(source: nil)?.location { for d in [1.0, 0] { CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: m.x + d, y: m.y), mouseButton: .left)?.post(tap: .cghidEventTap) } }
-        }
     }
     private func setLid(_ on: Bool) {
         let d = UserDefaults.standard; guard on != lid || (!on && d.bool(forKey: "t.lid")) else { return }; lid = on; d.set(on, forKey: "t.lid")
@@ -94,11 +91,6 @@ final class Displays: ObservableObject {
         let p = layers[id] ?? { let p = NSPanel(contentRect: s.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); p.isOpaque = false; p.ignoresMouseEvents = true; p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow))); p.isReleasedWhenClosed = false; p.hasShadow = false; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]; p.sharingType = .none; return p }()
         layers[id] = p; p.backgroundColor = NSColor.black.withAlphaComponent(min(0.9, a)); p.setFrame(s.frame, display: true); p.orderFrontRegardless()
     }
-    /// Brightness keys, for the display the pointer is on. False lets the usual handling go ahead.
-    func key(up: Bool, step: Double) -> Bool {
-        guard Tools.shared.has(.displays), let s = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }), let id = s.deviceDescription[.init("NSScreenNumber")] as? CGDirectDisplayID, let i = list.first(where: { $0.id == id }), i.how != .apple else { return false }
-        let v = min(1, max(0, i.brightness + (up ? step : -step))); set(id, brightness: v); Activities.shared.present(.level(.brightness, v, muted: false), for: 1.5); return true
-    }
 }
 struct DisplayList: View {
     @ObservedObject var d = Displays.shared
@@ -117,45 +109,4 @@ struct DisplayList: View {
             ScreensOff()
         }
     }
-}
-
-/// Uses the headroom an XDR display keeps for HDR pictures to brighten everything.
-final class ExtraBright {
-    static let shared = ExtraBright()
-    private var panels: [NSPanel] = [], watch: Any?
-    static var supported: Bool { NSScreen.screens.contains { $0.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.5 } }
-    func start() { if watch == nil { watch = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.build() } }; build() }
-    func stop() { if let w = watch { NotificationCenter.default.removeObserver(w) }; watch = nil; panels.forEach { $0.orderOut(nil) }; panels = [] }
-    private func build() {
-        panels.forEach { $0.orderOut(nil) }; panels = []; guard let gpu = MTLCreateSystemDefaultDevice() else { return }
-        for s in NSScreen.screens where s.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.5 {
-            let p = NSPanel(contentRect: s.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.ignoresMouseEvents = true; p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow))); p.isReleasedWhenClosed = false; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]; p.sharingType = .none
-            let v = BoostView(frame: NSRect(origin: .zero, size: s.frame.size), device: gpu); v.boost = min(Double(s.maximumPotentialExtendedDynamicRangeColorComponentValue), max(1, Tools.shared.energy.boost)); p.contentView = v; p.setFrame(s.frame, display: true); p.orderFrontRegardless(); panels.append(p)
-        }
-    }
-}
-/// A layer that multiplies what is below it by more than one.
-private final class BoostView: MTKView, MTKViewDelegate {
-    var boost = 1.0 { didSet { clearColor = MTLClearColor(red: boost, green: boost, blue: boost, alpha: 1); needsDisplay = true } }
-    private var queue: MTLCommandQueue?
-    override init(frame: CGRect, device: MTLDevice?) {
-        super.init(frame: frame, device: device); queue = device?.makeCommandQueue(); colorPixelFormat = .rgba16Float; colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB); delegate = self; preferredFramesPerSecond = 5; wantsLayer = true
-        if let l = layer as? CAMetalLayer { l.wantsExtendedDynamicRangeContent = true; l.isOpaque = false; l.compositingFilter = "multiplyBlendMode" }
-    }
-    required init(coder: NSCoder) { fatalError("not used") }
-    func mtkView(_ v: MTKView, drawableSizeWillChange s: CGSize) {}
-    func draw(in v: MTKView) { guard let r = currentRenderPassDescriptor, let b = queue?.makeCommandBuffer(), let e = b.makeRenderCommandEncoder(descriptor: r), let d = currentDrawable else { return }; e.endEncoding(); b.present(d); b.commit() }
-}
-
-/// Turns Bluetooth off for the night and back on only if Onset turned it off.
-final class BluetoothSleep {
-    static let shared = BluetoothSleep()
-    private var watch: [Any] = []
-    func start() {
-        guard watch.isEmpty else { return }; let c = NSWorkspace.shared.notificationCenter
-        watch = [c.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in if onset_bluetooth_get() { UserDefaults.standard.set(true, forKey: "t.bluetoothOff"); onset_bluetooth_set(false) } }, c.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in Self.back() }]
-        Self.back()
-    }
-    func stop() { watch.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; watch = []; Self.back() }
-    private static func back() { let d = UserDefaults.standard; if d.bool(forKey: "t.bluetoothOff") { d.removeObject(forKey: "t.bluetoothOff"); if Tools.shared.energy.restoreBluetooth { onset_bluetooth_set(true) } } }
 }

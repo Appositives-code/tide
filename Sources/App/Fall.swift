@@ -52,6 +52,8 @@ enum Fall: String, Codable, CaseIterable, Identifiable {
         case .confetti: return [Kind(image: Self.paper, many: 80, speed: 100...165, size: 0.7...1.1, alpha: 1...1, colors: [0x818181, 0xc5c5c5, 0xacacac, 0x9e9e9e, 0x9c9c9c], sway: 24, spin: 2.4, flip: true)]
         }
     }
+    /// Displays that can do 120 pictures a second don't have to for some snow.
+    private static let pace = CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
     /// Pieces are white, and take their color once.
     private static func tint(_ i: CGImage?, _ h: Int) -> CGImage? {
         guard h != 0xffffff, let i, let c = CGContext(data: nil, width: i.width, height: i.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return i }
@@ -65,7 +67,7 @@ enum Fall: String, Codable, CaseIterable, Identifiable {
         box.frame = CGRect(origin: .zero, size: s); box.masksToBounds = true
         // Gravity barely lets the wind turn a drop, and carries a flake far.
         let lean = wind * (wet ? 0.32 : up ? 0.3 : 0.6), drift = lean * h
-        func add(_ l: CALayer, _ a: CAAnimation, _ time: Double, _ key: String) { a.duration = time; a.repeatCount = .infinity; a.isRemovedOnCompletion = false; a.beginTime = now - any(0...time) - time; l.add(a, forKey: key) }
+        func add(_ l: CALayer, _ a: CAAnimation, _ time: Double, _ key: String) { a.preferredFrameRateRange = Self.pace; a.duration = time; a.repeatCount = .infinity; a.isRemovedOnCompletion = false; a.beginTime = now - any(0...time) - time; l.add(a, forKey: key) }
         for k in kinds {
             let pictures = k.colors.map { Self.tint(k.image, $0) }, n = min(260, max(1, Int((k.many * w / 1500 * (0.3 + amount * 1.4)).rounded())))
             for i in 0..<n {
@@ -83,9 +85,9 @@ enum Fall: String, Codable, CaseIterable, Identifiable {
                 let least: Double = min(0, -drift) - m, most: Double = max(w, w - drift) + m, x = any(least...most), a = CABasicAnimation(keyPath: "position"), top = CGPoint(x: x, y: h + m), low = CGPoint(x: x + drift, y: -m)
                 a.fromValue = NSValue(point: up ? CGPoint(x: x, y: -m) : top); a.toValue = NSValue(point: up ? CGPoint(x: x + drift, y: h + m) : low); l.position = top; add(l, a, (h + 2 * m) / any(k.speed), "go")
                 if wet { l.setAffineTransform(CGAffineTransform(rotationAngle: atan(lean))) }
-                if k.sway > 0 { let b = CABasicAnimation(keyPath: "position.x"), v = k.sway * any(0.5...1); b.fromValue = -v; b.toValue = v; b.isAdditive = true; b.autoreverses = true; b.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut); let t = any(1.8...3.6); b.duration = t; b.repeatCount = .infinity; b.isRemovedOnCompletion = false; b.beginTime = now - any(0...2 * t) - t; l.add(b, forKey: "sway") }
+                if k.sway > 0 { let b = CABasicAnimation(keyPath: "position.x"), v = k.sway * any(0.5...1); b.fromValue = -v; b.toValue = v; b.preferredFrameRateRange = Self.pace; b.isAdditive = true; b.autoreverses = true; b.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut); let t = any(1.8...3.6); b.duration = t; b.repeatCount = .infinity; b.isRemovedOnCompletion = false; b.beginTime = now - any(0...2 * t) - t; l.add(b, forKey: "sway") }
                 if k.spin > 0 { let r = CABasicAnimation(keyPath: "transform.rotation.z"), f = any(0...6.28); r.fromValue = f; r.toValue = f + (i % 2 == 0 ? 1 : -1) * 2 * Double.pi; add(l, r, 2 * .pi / (k.spin * any(0.5...1.2)), "spin") }
-                if k.flip { let r = CABasicAnimation(keyPath: "transform.scale.x"); r.fromValue = 1; r.toValue = 0.25; r.autoreverses = true; r.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut); r.duration = any(0.9...2) / max(1, k.spin); r.repeatCount = .infinity; r.isRemovedOnCompletion = false; r.beginTime = now - any(0...2) - 2; l.add(r, forKey: "flip") }
+                if k.flip { let r = CABasicAnimation(keyPath: "transform.scale.x"); r.fromValue = 1; r.toValue = 0.25; r.preferredFrameRateRange = Self.pace; r.autoreverses = true; r.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut); r.duration = any(0.9...2) / max(1, k.spin); r.repeatCount = .infinity; r.isRemovedOnCompletion = false; r.beginTime = now - any(0...2) - 2; l.add(r, forKey: "flip") }
                 box.addSublayer(l)
             }
         }

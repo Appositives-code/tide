@@ -41,23 +41,6 @@ final class Readings: NSObject {
     }
 }
 
-/// Speaks up when something needs attention, once per problem.
-final class Alerts {
-    static let shared = Alerts()
-    private var cpu = Alarm(), memory = Alarm(), disk = Alarm(), battery = Alarm(), heat = Alarm(), timer: Timer?
-    func start() { guard timer == nil else { return }; timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.look() }; timer?.tolerance = 1 }
-    func stop() { timer?.invalidate(); timer = nil }
-    private func look() {
-        let m = Tools.shared.monitor, s = Stats.shared, b = Battery.shared, t = ProcessInfo.processInfo.systemUptime, w = Double(m.wait); func tell(_ i: String, _ a: String, _ v: String) { Activities.shared.present(.notice(i, a, v, warn: true), for: 6) }
-        if m.cpu > 0, cpu.check(s.cpu * 100, over: m.cpu, calm: 15, wait: w, now: t) { tell("cpu", "Busy CPU", "\(Int(s.cpu * 100))%") }
-        if m.memory > 0, memory.check(s.memPressure * 100, over: m.memory, calm: 5, wait: w, now: t) { tell("memorychip", "Low memory", "\(Int(s.memPressure * 100))% used") }
-        if m.heat > 0, let h = s.cpuTemp, heat.check(h, over: m.heat, calm: 8, wait: w, now: t) { tell("thermometer.high", "Hot CPU", Prefs.shared.temp(h, digits: 0)) }
-        // These two warn when a value gets low, so they are measured the other way around.
-        if m.disk > 0, s.diskTotal > 0, disk.check(-Double(s.diskFree) / 1e9, over: -m.disk, calm: 2, wait: 0, now: t) { tell("internaldrive", "Disk almost full", "\(bytes(s.diskFree)) left") }
-        if m.battery > 0, b.present, battery.check(b.plugged ? -100 : -Double(b.percent), over: -m.battery, calm: 3, wait: 0, now: t) { tell("battery.25percent", "Low battery", "\(b.percent)% left") }
-    }
-}
-
 // MARK: Downloads
 
 /// Follows the unfinished files browsers leave in the Downloads folder.
@@ -87,128 +70,6 @@ final class Downloads: ObservableObject {
     }
 }
 
-// MARK: AI agents
-
-/// Adds up what coding agents write in their own logs on this Mac. Nothing leaves it.
-final class Agents: ObservableObject {
-    static let shared = Agents()
-    struct Bot: Identifiable, Equatable { let id: String, name: String, symbol: String; var input = 0, cached = 0, output = 0, working = false, needs = false, folder = "", last = Date.distantPast, limit: Double?, resets: Date?; var total: Int { input + output } }
-    @Published private(set) var bots: [Bot] = []
-    private struct Src { let id: String, name: String, dir: String, ext: String, parse: (Data) -> AgentLine? }
-    private static var sources: [Src] { let h = NSHomeDirectory(); return [Src(id: "claude", name: "Claude Code", dir: h + "/.claude/projects", ext: "jsonl", parse: AgentLine.claude), Src(id: "codex", name: "Codex", dir: h + "/.codex/sessions", ext: "jsonl", parse: AgentLine.codex), Src(id: "opencode", name: "OpenCode", dir: h + "/.local/share/opencode/storage/message", ext: "json", parse: AgentLine.openCode),
-        Src(id: "gemini", name: "Gemini", dir: h + "/.gemini/tmp", ext: "json", parse: AgentLine.gemini), Src(id: "copilot", name: "Copilot", dir: h + "/.copilot/session-state", ext: "jsonl", parse: AgentLine.copilot)] }
-    private let q = DispatchQueue(label: "app.cove.agents", qos: .utility); private var timer: Timer?, state: [String: Bot] = [:], read: [String: UInt64] = [:], seen: [String: (Int, Int, Int)] = [:], day = Date.distantPast, warned = false
-    /// Requests nobody has answered yet, by the log they are in.
-    private var open: [String: (bot: String, tool: String, at: Date)] = [:]
-    func start() { guard timer == nil else { return }; timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.look() }; timer?.tolerance = 1; look() }
-    func stop() { timer?.invalidate(); timer = nil; bots = []; q.async { self.state = [:]; self.read = [:]; self.seen = [:]; self.open = [:] } }
-    private func look() {
-        let apps = NSWorkspace.shared.runningApplications, others = [("com.todesktop.230313mzl4w4u92", "Cursor"), ("com.github.CopilotForXcode", "Copilot for Xcode")].filter { b in apps.contains { $0.bundleIdentifier == b.0 } }
-        q.async { self.scan(); self.waiting(); let l = Self.sources.compactMap { self.state[$0.id] } + others.map { Bot(id: $0.0, name: $0.1, symbol: "app") }; DispatchQueue.main.async { if self.timer != nil { self.show(l) } } }
-    }
-    func preview(_ l: [Bot]) { bots = l }
-    private func waiting() {
-        let now = Date(), shell = open.values.contains { $0.tool == "Bash" && now.timeIntervalSince($0.at) > 9 } && String(decoding: Onset.run("/bin/ps", ["-axo", "command="]).out, as: UTF8.self).contains(".claude/shell-snapshots/")
-        for k in state.keys { state[k]?.needs = open.values.contains { $0.bot == k && AgentLine.waits($0.tool, for: now.timeIntervalSince($0.at), running: shell) } }
-    }
-    private func show(_ l: [Bot]) {
-        let m = Tools.shared.monitor
-        if m.agentAsk { for b in l where b.needs && bots.first(where: { $0.id == b.id })?.needs == false { Activities.shared.present(.notice("hand.raised.fill", b.name, "Needs you", warn: true), for: 7) } }
-        for b in l where !b.working { if bots.first(where: { $0.id == b.id })?.working == true, m.agentDone { Activities.shared.present(.notice("checkmark.circle.fill", b.name, "Finished", warn: false), for: 5) } }
-        let sum = Double(l.reduce(0) { $0 + $1.total }) / 1e6; if m.agentLimit > 0 { if sum >= m.agentLimit, !warned { warned = true; Activities.shared.present(.notice("brain", "AI agents", "\(AgentLine.short(Int(sum * 1e6))) today", warn: true), for: 6) } else if sum < m.agentLimit { warned = false } }
-        if l != bots { bots = l }
-    }
-    private func scan() {
-        let fm = FileManager.default, today = Calendar.current.startOfDay(for: Date()); if day != today { day = today; state = [:]; read = [:]; seen = [:] }
-        for s in Self.sources where fm.fileExists(atPath: s.dir) {
-            var b = state[s.id] ?? Bot(id: s.id, name: s.name, symbol: "brain")
-            guard let e = fm.enumerator(at: URL(fileURLWithPath: s.dir), includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { continue }
-            for case let u as URL in e where u.pathExtension == s.ext {
-                guard let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]), let m = v.contentModificationDate, m >= today, let size = v.fileSize else { continue }
-                var at = read[u.path] ?? 0; if s.ext == "json" { if at == UInt64(size) { continue }; at = 0 } else if UInt64(size) < at { at = 0 }
-                guard UInt64(size) > at, let f = try? FileHandle(forReadingFrom: u) else { continue }; defer { try? f.close() }
-                if s.ext == "json" { read[u.path] = UInt64(size); if let d = try? f.readToEnd(), let l = s.parse(d) { add(l, &b, today, u.path) }; continue }
-                // Large logs are read a piece at a time, and a half-written last line waits for the next look.
-                var rest = Data(); try? f.seek(toOffset: at)
-                while let d = autoreleasepool(invoking: { try? f.read(upToCount: 1 << 20) }), !d.isEmpty {
-                    rest.append(d); var from = rest.startIndex; while let n = rest[from...].firstIndex(of: 10) { if let l = s.parse(rest.subdata(in: from..<n)) { add(l, &b, today, u.path) }; at += UInt64(n - from) + 1; from = n + 1 }; rest = rest.subdata(in: from..<rest.endIndex)
-                }
-                read[u.path] = at
-            }
-            // Agents that stop without saying so count as finished after a while.
-            if b.working, Date().timeIntervalSince(b.last) > 600 { b.working = false }; state[s.id] = b
-        }
-    }
-    private func add(_ l: AgentLine, _ b: inout Bot, _ today: Date, _ file: String) {
-        if !l.ask.isEmpty { open[file] = (b.id, l.ask, l.at) } else if l.started || l.ended || !l.id.isEmpty { open[file] = nil }
-        if l.at >= b.last { if l.at > .distantPast { b.last = l.at; if l.ended { b.working = false } else if Date().timeIntervalSince(l.at) < 600 { b.working = true } }; if !l.folder.isEmpty { b.folder = (l.folder as NSString).lastPathComponent }; if let p = l.limit { b.limit = p; b.resets = l.resets } }
-        guard l.at >= today else { return }
-        // The same answer can be logged several times as it grows.
-        let old = l.id.isEmpty ? (0, 0, 0) : seen[b.id + l.id] ?? (0, 0, 0); b.input += max(0, l.input - old.0); b.cached += max(0, l.cached - old.1); b.output += max(0, l.output - old.2); if !l.id.isEmpty { seen[b.id + l.id] = (max(l.input, old.0), max(l.cached, old.1), max(l.output, old.2)) }
-    }
-}
-
-// MARK: Watching part of the screen
-
-final class AreaWatch: ObservableObject {
-    static let shared = AreaWatch()
-    @Published private(set) var on = false
-    private var timer: Timer?, first: [Double] = [], screen: NSScreen?, rect = CGRect.zero, busy = false
-    func toggle() { on ? stop() : Capture.shared.begin(.watch) }
-    func start(_ s: NSScreen, _ r: CGRect) {
-        stop(); on = true; screen = s; rect = r; first = []; Banner.shared.show("Watching. You'll hear when it changes.", symbol: "eye")
-        timer = Timer.scheduledTimer(withTimeInterval: max(1, Tools.shared.monitor.watchEvery), repeats: true) { [weak self] _ in self?.look() }; look()
-    }
-    func stop() { on = false; timer?.invalidate(); timer = nil; screen = nil }
-    static func grid(_ i: CGImage) -> [Double] { let n = 32; var b = [UInt8](repeating: 0, count: n * n); guard let c = CGContext(data: &b, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return [] }; c.interpolationQuality = .high; c.draw(i, in: CGRect(x: 0, y: 0, width: n, height: n)); return b.map(Double.init) }
-    /// The share of small squares that clearly changed.
-    static func changed(_ a: [Double], _ b: [Double]) -> Double { guard a.count == b.count, !a.isEmpty else { return 0 }; return Double(zip(a, b).filter { abs($0 - $1) > 12 }.count) / Double(a.count) }
-    private func look() {
-        guard on, !busy, !Activities.shared.locked, let s = screen else { return }; busy = true
-        Task { @MainActor in
-            defer { busy = false }; guard let p = await Capture.picture(of: s, pointer: false), on else { return }; let k = CGFloat(p.width) / s.frame.width; guard let c = p.cropping(to: CGRect(x: rect.minX * k, y: rect.minY * k, width: rect.width * k, height: rect.height * k)) else { return }
-            let g = Self.grid(c); if first.isEmpty { first = g } else if Self.changed(first, g) > 0.012 { stop(); Chime.play("Glass"); Activities.shared.present(.notice("eye.fill", "Screen area", "Changed", warn: false), for: 8) }
-        }
-    }
-}
-
-// MARK: Companion
-
-/// A little sun that sits beside the notch, looks at the pointer and naps when you do.
-final class Companion: ObservableObject {
-    static let shared = Companion()
-    enum Mood { case awake, music, busy, asleep, happy }
-    @Published var look = CGSize.zero
-    @Published var mood = Mood.awake
-    private var panel: NSPanel?, timer: Timer?, watch: Any?
-    func start() {
-        guard panel == nil else { return }; let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 44, height: 34), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false; p.isReleasedWhenClosed = false; p.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2); p.ignoresMouseEvents = true; p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]; p.contentView = NSHostingView(rootView: CompanionView().environment(\.colorScheme, .dark)); panel = p; place(); p.orderFrontRegardless()
-        watch = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.place() }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }; timer?.tolerance = 0.05
-    }
-    func stop() { timer?.invalidate(); timer = nil; if let w = watch { NotificationCenter.default.removeObserver(w) }; watch = nil; panel?.orderOut(nil); panel = nil }
-    private func place() { guard let s = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }; let bar = max(24, s.frame.maxY - s.visibleFrame.maxY); panel?.setFrameOrigin(NSPoint(x: s.frame.midX + 150, y: s.frame.maxY - bar - 30)) }
-    private func tick() {
-        guard let p = panel else { return }; let m = NSEvent.mouseLocation, dx = m.x - p.frame.midX, dy = p.frame.midY - m.y, d = max(1, hypot(dx, dy)), n = CGSize(width: dx / d * min(2.4, d / 40), height: dy / d * min(1.6, d / 40)); if abs(n.width - look.width) + abs(n.height - look.height) > 0.2 { look = n }
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!), w: Mood = idle > 180 ? .asleep : Jobs.shared.active != nil || Stats.shared.cpu > 0.85 ? .busy : Media.shared.playing ? .music : d < 40 ? .happy : .awake; if w != mood { mood = w }
-    }
-}
-struct CompanionView: View {
-    @ObservedObject var c = Companion.shared
-    @State private var beat = false
-    private let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    var body: some View {
-        let shut = c.mood == .asleep || c.mood == .happy
-        ZStack {
-            Circle().fill(LinearGradient(colors: [Theme.accent, RGB(hex: 0xbebebe).color], startPoint: .top, endPoint: .bottom)).frame(width: 25, height: 25).shadow(color: Theme.accent.opacity(0.6), radius: c.mood == .busy ? 7 : 3)
-            HStack(spacing: 5) { ForEach(0..<2, id: \.self) { _ in Capsule().fill(.black).frame(width: 3.4, height: shut ? 1.2 : 5) } }.offset(x: c.mood == .asleep ? 0 : c.look.width, y: (c.mood == .asleep ? 1 : c.look.height) - 1.5)
-            if c.mood == .asleep { Text("z").font(.system(size: 8, weight: .bold)).foregroundStyle(.white).offset(x: 15, y: -10) }
-        }.scaleEffect(x: beat ? 1.05 : 1, y: beat ? 0.93 : 1, anchor: .bottom).offset(y: beat ? 1 : 0).frame(width: 44, height: 34).animation(.easeOut(duration: 0.2), value: c.look).animation(.easeInOut(duration: 0.25), value: c.mood)
-            .onChange(of: c.mood, initial: true) { _, m in guard !still else { return }; withAnimation(m == .music ? .easeInOut(duration: 0.4).repeatForever(autoreverses: true) : m == .asleep ? .easeInOut(duration: 1.8).repeatForever(autoreverses: true) : .default) { beat = m == .music || m == .asleep } }.accessibilityHidden(true)
-    }
-}
-
 /// Measures the connection with the tool built into macOS, which uses Apple's servers.
 final class SpeedTest: ObservableObject {
     static let shared = SpeedTest()
@@ -228,8 +89,6 @@ extension Act {
     static let more: [Act] = [
         Act(id: "assistant.open", title: "Open the assistant", feat: .assistant, usual: k(0, ctlBit | optBit)) { Assistant.shared.toggle() },
         Act(id: "bar.open", title: "Open the command bar", feat: .commandBar, usual: k(11, ctlBit | optBit)) { CommandBar.shared.toggle() },
-        Act(id: "ring.open", title: "Open the radial menu", feat: .radial, usual: k(15, ctlBit | optBit)) { RadialMenu.shared.toggle() },
-        Act(id: "notes.open", title: "Show the scratchpad", feat: .scratchpad, usual: k(45, ctlBit | optBit)) { Scratchpad.shared.toggle() },
         Act(id: "color.pick", title: "Pick a color", feat: .colorPick, usual: k(35, ctlBit | optBit)) { ColorPick.start() },
         Act(id: "text.scan", title: "Copy text from the screen", feat: .textScan, usual: k(19, cmdBit | shiftBit)) { Capture.shared.begin(.text) },
         Act(id: "shot.area", title: "Capture an area or window", feat: .screenshot, usual: k(1, ctlBit | optBit)) { Capture.shared.begin(.shot) },
@@ -239,29 +98,17 @@ extension Act {
         Act(id: "rec.pause", title: "Pause recording", feat: .recorder, usual: nil) { Recorder.shared.pause() },
         Act(id: "rec.sound", title: "Record sound only", feat: .recorder, usual: nil) { SoundTake.shared.toggle() },
         Act(id: "emoji.open", title: "Choose an emoji", feat: .commandBar, usual: nil) { CommandBar.shared.emoji() },
-        Act(id: "clean.start", title: "Lock the keyboard for cleaning", feat: .cleaning, usual: nil) { Cleaning.shared.start() },
-        Act(id: "camera.open", title: "Show the camera", feat: .camera, usual: nil) { Mirror.shared.toggle() },
-        Act(id: "quit.all", title: "Quit every app", feat: .quitApps, usual: nil) { Quitter.all() },
-        Act(id: "quit.others", title: "Quit all but the front app", feat: .quitApps, usual: nil) { Quitter.all(butFront: true) },
-        Act(id: "out.next", title: "Next speaker or headphones", feat: .outputKey, usual: k(31, ctlBit | optBit)) { SoundDesk.shared.nextOutput() },
         Act(id: "mic.toggle", title: "Mute or unmute the microphone", feat: .micKey, usual: k(46, ctlBit | optBit)) { MicMute.shared.toggle() },
-        Act(id: "ears.next", title: "Next listening mode", feat: .earModes, usual: nil) { EarModes.shared.next() },
         Act(id: "awake.toggle", title: "Keep awake on or off", feat: .awakeRules, usual: nil) { if Power.shared.awake { Awake.shared.stop() } else { Awake.shared.start(minutes: Tools.shared.energy.rules.minutes) } },
         Act(id: "screen.off", title: "Turn off the display with the pointer", feat: .displays, usual: nil) { ScreenSwitch.shared.turnOffHere() },
-        Act(id: "screens.on", title: "Turn every display back on", feat: .displays, usual: nil) { ScreenSwitch.shared.all() },
-        Act(id: "links.shelf", title: "Copy a link to what's on the shelf", feat: .links, usual: nil) { LinkDesk.shared.share(Shelf.shared.files) },
-        Act(id: "area.watch", title: "Watch part of the screen", feat: .watchArea, usual: nil) { AreaWatch.shared.toggle() }]
+        Act(id: "screens.on", title: "Turn every display back on", feat: .displays, usual: nil) { ScreenSwitch.shared.all() }]
     // Carbon's names for the modifier keys.
     private static let cmdBit = 256, shiftBit = 512, optBit = 2048, ctlBit = 4096
     static let moreLifecycle: [Feat: (Bool) -> Void] = [
-        .mixer: { $0 ? Mixer.shared.start() : Mixer.shared.stop() }, .earModes: { _ in EarModes.shared.refresh() }, .musicBlock: { MusicBlock.set($0) }, .micKey: { if !$0 { MicMute.shared.release() } },
-        .displays: { if $0 { Displays.shared.start() } else { ScreenSwitch.shared.all(); Displays.shared.stop() } }, .links: { $0 ? LinkDesk.shared.start() : LinkDesk.shared.stop() }, .airplay: { if !$0 { AppCast.shared.stop() } }, .movingCovers: { $0 ? MovingCovers.shared.start() : MovingCovers.shared.stop() }, .extraBright: { $0 ? ExtraBright.shared.start() : ExtraBright.shared.stop() }, .bluetoothSleep: { $0 ? BluetoothSleep.shared.start() : BluetoothSleep.shared.stop() }, .awakeRules: { _ in Awake.shared.refresh() },
-        .shelfNear: { $0 ? ShelfNear.shared.start() : ShelfNear.shared.stop() }, .diskImages: { $0 ? DiskImages.shared.start() : DiskImages.shared.stop() },
-        .appUpdates: { $0 ? AppUpdates.shared.start() : AppUpdates.shared.stop() }, .autoClean: { $0 ? AutoClean.shared.start() : AutoClean.shared.stop() }, .trashWatch: { $0 ? TrashWatch.shared.start() : TrashWatch.shared.stop() },
-        .readouts: { _ in Readings.shared.refresh() }, .alerts: { $0 ? Alerts.shared.start() : Alerts.shared.stop() }, .lyrics: { $0 ? Lyrics.shared.start() : Lyrics.shared.stop() }, .downloads: { $0 ? Downloads.shared.start() : Downloads.shared.stop() },
-        .agents: { $0 ? Agents.shared.start() : Agents.shared.stop() }, .watchArea: { if !$0 { AreaWatch.shared.stop() } }, .companion: { $0 ? Companion.shared.start() : Companion.shared.stop() }, .weather: { $0 ? Weather.shared.start() : Weather.shared.stop() },
-        .corners: { $0 ? Corners.shared.start() : Corners.shared.stop() }]
+        .mixer: { $0 ? Mixer.shared.start() : Mixer.shared.stop() }, .micKey: { if !$0 { MicMute.shared.release() } }, .displays: { if $0 { Displays.shared.start() } else { ScreenSwitch.shared.all(); Displays.shared.stop() } },
+        .movingCovers: { $0 ? MovingCovers.shared.start() : MovingCovers.shared.stop() }, .appUpdates: { $0 ? AppUpdates.shared.start() : AppUpdates.shared.stop() }, .readouts: { _ in Readings.shared.refresh() },
+        .lyrics: { $0 ? Lyrics.shared.start() : Lyrics.shared.stop() }, .downloads: { $0 ? Downloads.shared.start() : Downloads.shared.stop() }, .weather: { $0 ? Weather.shared.start() : Weather.shared.stop() }]
     static func soundChanged() { SoundDesk.shared.refresh(); if Tools.shared.has(.mixer) { Mixer.shared.refresh() } }
-    static func energyChanged() { Awake.shared.refresh(); if Tools.shared.has(.extraBright) { ExtraBright.shared.start() } }
+    static func energyChanged() { Awake.shared.refresh() }
     static func monitorChanged() { Readings.shared.refresh(); MovingCovers.shared.refresh() }
 }

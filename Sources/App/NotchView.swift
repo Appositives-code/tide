@@ -87,94 +87,19 @@ struct Meter: View {
     }
 }
 
+/// The notch: plain black at rest. Open, it holds the shelf and one button that opens the app, where everything else is. It listens to nothing else, so it costs nothing while other things change.
 struct NotchView: View {
+    @ObservedObject private var wall = WallTint.shared
     @ObservedObject var model: NotchModel
-    @ObservedObject var act = Activities.shared
-    @ObservedObject var media = Media.shared
-    @ObservedObject var stats = Stats.shared
     @ObservedObject var prefs = Prefs.shared
-    @ObservedObject var bat = Battery.shared
-    @ObservedObject var timer = Countdown.shared
-    @ObservedObject var inbox = Inbox.shared
-    @ObservedObject var jobs = Jobs.shared
-    @ObservedObject var down = Downloads.shared
-    @ObservedObject var lyrics = Lyrics.shared
-    @ObservedObject var agents = Agents.shared
     @ObservedObject var tour = Tour.shared
-    @ObservedObject var watch = Stopwatch.shared
-    @ObservedObject var stay = Awake.shared
-    @ObservedObject var next = UpNext.shared
-    @ObservedObject var weather = Weather.shared
-    @ObservedObject var ears = EarModes.shared
-    @ObservedObject var menus = MenuRoom.shared
-    @State private var stretch: CGFloat = 1
-    @State private var alerts = 0
-    @Namespace private var space
     let close: () -> Void
     private var look: NotchLook { prefs.look }
-    /// Around a camera, so what is shown goes to either side of it. A floating island uses its whole width.
+    /// Around a camera, so what is shown goes below it.
     private var real: Bool { model.real }
     /// Touching the edge of the screen, with or without a camera.
     private var hangs: Bool { model.hangs }
-    private var job: Jobs.Job? { act.locked ? nil : jobs.active }
-    private var level: Bool { if case .level = act.current { return true }; return false }
-
-    private var showsMedia: Bool { prefs.showMedia && media.track != nil && media.playing && (!act.locked || prefs.lockScreen) }
-    private var idle: (Readout, Readout) { act.locked ? (.nothing, .nothing) : (has(prefs.idleLeft), has(prefs.idleRight)) }
-    /// Desktop Macs have no battery to show.
-    private func has(_ r: Readout) -> Readout { r == .battery && !bat.present ? .nothing : r }
-    private var load: Downloads.Item? { act.locked ? nil : down.list.first }
-    /// What is going on, and what of it goes in the drop beside the island.
-    private var live: [Live] { Live.now }
-    private var second: Live? { look.duo && live.count > 1 && !model.open && act.current == nil && guide == nil && fits(width(live[0]) + drop + Droplet.away) ? live[1] : nil }
-    private var drop: CGFloat { hangs ? max(20, model.notch.height - 6) : model.notch.height }
-    /// The words beside each activity, which decide how wide it is.
-    private func says(_ l: Live) -> String {
-        switch l {
-        case .timer: return Countdown.clock(timer.left)
-        case .stopwatch: return Stopwatch.clock(watch.time())
-        case .asking: return agents.bots.first(where: \.needs)?.name ?? ""
-        case .awake: return stay.until.map { Awake.left($0) } ?? ""
-        case .download: return load?.share.map { "\(Int($0 * 100))%" } ?? bytes(load?.got ?? 0)
-        default: return ""
-        }
-    }
-    /// Around a camera: how far to go on each side. Floating: how much wider than at rest.
-    private func width(_ l: Live) -> CGFloat {
-        if real { switch l { case .music: return gadget == nil ? 40 : 62; case .agent: return 40; default: return 60 } }
-        let need: CGFloat
-        switch l { case .music: need = 18 + 21 + 60 + (gadget == nil ? 0 : 24) + 16; case .agent: need = 16 + 21 + 30 + 20; case .convert: need = 16 + 14 + 40 + 20; default: need = 16 + Island.width(says(l)) + 14 + 22 }
-        return max(0, need - model.notch.width)
-    }
-    /// Whether the menus and icons leave this much room.
-    private func fits(_ w: CGFloat) -> Bool { menus.free.map { $0 >= w + 8 } ?? true }
-    /// How much wider than the notch the island may get for `w` more, without touching a menu or an icon.
-    private func spare(_ w: CGFloat) -> CGFloat { min(w, menus.free.map { max(0, $0 - 8) * 2 } ?? w) }
-    /// The room for the words being sung in the island as it is, which never grows for them. The bars give way where it is narrow. Around a camera there is no room at all.
-    private var verse: CGFloat? {
-        guard !real, showsMedia, act.current == nil, !act.locked, lyrics.line != nil else { return nil }
-        let r = size.width - model.lip * 2 - (hangs ? 20 : 8) - model.notch.height - (waves ? 37 : 8) - (gadget == nil ? 0 : 24); return r > 40 ? r : nil
-    }
-    private var waves: Bool { model.notch.width > 150 }
-    private var showsStats: Bool { idle.0 != .nothing || idle.1 != .nothing || gadget != nil }
-    private var gadget: Gadget? { act.locked || !prefs.showDevices || !prefs.deviceBattery ? nil : bat.devices.first }
-    /// The device takes an empty side, and the left one when both are used.
-    private var gadgetLeft: Bool { idle.0 == .nothing || idle.1 != .nothing }
-    private var message: Note? { if case .message(let n) = act.current, !act.locked { return n }; return nil }
-    /// Headphones shown as a large card.
-    private var greeting: (String, EarKind, EarPower, Bool)? { if case .ears(let n, let k, let p, let on) = act.current, look.ears == .card, !act.locked { return (n, k, p, on) }; return nil }
-    /// The Lock Screen looks for your face, large enough to see from where you sit.
-    private var scan: FaceDoor.Say? { if case .lock(true) = act.current { return FaceLock.shared.say }; return nil }
-    /// How far the island reaches past a real camera, on each side.
-    private var wing: CGFloat {
-        guard real else { return 0 }
-        if let c = act.current {
-            switch c { case .message: return 0; case .ears where look.ears == .card: return 0; case .level: switch look.hud { case .sides: return 96; case .icon: return 52; case .bar: return 24; case .slim: return 34 }; default: return c.brief(look, real: true).wing }
-        }
-        let w: CGFloat = live.first.map(width) ?? (showsStats ? 58 : 0)
-        return fits(w) ? w : 0
-    }
-    private var guide: Tour.Step? { act.locked ? nil : tour.step }
+    private var guide: Tour.Step? { Activities.shared.locked ? nil : tour.step }
     private var size: CGSize {
         // An island at the edge flares out where it meets it, and that comes on top.
         let n = model.notch, lip = model.lip * 2, most = Island.openWidth + (hangs ? Self.flare * 2 : 0)
@@ -183,42 +108,24 @@ struct NotchView: View {
             return CGSize(width: most, height: model.height(g.height, bar: false))
         }
         if model.open { return CGSize(width: most, height: model.openHeight) }
-        let under: CGFloat = real ? n.height : 0
-        if greeting != nil { return CGSize(width: min(most, max(340, n.width + 100)), height: under + 88) }
-        if scan != nil { return CGSize(width: max(150, n.width) + lip + (real ? 24 : 0), height: n.height + 104) }
-        if message != nil { return CGSize(width: min(most, max(340, n.width + 100)), height: under + 62) }
-        let hide = !real && prefs.hideWhenIdle && act.current == nil && live.isEmpty && !showsStats
-        if hide { return CGSize(width: n.width, height: 0) }
+        if !real, prefs.hideWhenIdle, !model.near { return CGSize(width: n.width, height: 0) }
         let swell: CGFloat = model.near ? 1 : 0
-        if real {
-            let w = n.width + wing * 2 + lip + swell * 10
-            if level, look.hud == .bar { return CGSize(width: w, height: n.height + 26) }
-            if level, look.hud == .slim { return CGSize(width: w, height: n.height + 8) }
-            return CGSize(width: w, height: n.height + swell * 3)
-        }
-        var w = n.width, h = n.height
-        if let c = act.current {
-            w = max(w, c.brief(look, real: false).floating)
-            if level { if look.hud == .bar { w = max(w, 168); h += 15 } else if look.hud == .slim { w = max(w, 118); h += 5 } }
-        } else if let l = live.first {
-            let extra = width(l); if fits(extra / 2) { w += extra }
-        }
-        return CGSize(width: min(most, w + lip) + swell * 10, height: h + swell * 2)
+        return CGSize(width: n.width + lip + swell * 10, height: n.height + swell * (real ? 3 : 2))
     }
     private static let flare: CGFloat = 12
     /// The size with the pull of a swipe.
     private var whole: CGSize { let s = size; return CGSize(width: s.width, height: max(0, s.height + (s.height > 0 ? model.pull : 0))) }
     /// A notch at the edge, or fully round where it floats. Open, the corner that everything inside nests in.
     private var shape: IslandShape {
-        if hangs { return IslandShape(round: grown || scan != nil ? 32 : model.round + max(0, model.pull) * 0.5, flare: grown ? Self.flare : model.lip, hangs: true) }
+        if hangs { return IslandShape(round: grown ? 32 : model.round + max(0, model.pull) * 0.5, flare: grown ? Self.flare : model.lip, hangs: true) }
         return IslandShape(round: grown ? Island.corner : min(Island.corner, size.height / 2 + max(0, model.pull) * 0.4))
     }
     private var edge: Color? {
         let soft: Color = pale && grown ? .black.opacity(0.22) : .white.opacity(0.28)
-        switch look.outline { case .off: return nil; case .soft: return soft; case .accent: return Theme.accent; case .artwork: return media.track != nil ? media.tint : soft }
+        switch look.outline { case .off: return nil; case .soft, .artwork: return soft; case .accent: return Theme.accent }
     }
-    /// Open, or showing something to read. Otherwise the island is small and black.
-    private var grown: Bool { if let g = guide { return g.small == nil }; return model.open || message != nil || greeting != nil }
+    /// Open. Otherwise the island is small and black.
+    private var grown: Bool { if let g = guide { return g.small == nil }; return model.open }
     /// Dark words: always in the light style, and in glass when what lies behind is bright.
     private var pale: Bool { look.style == .glass && Lens.on && listens ? model.bright : look.face.pale }
     /// Whether the island hears how bright the page behind it is.
@@ -226,49 +133,25 @@ struct NotchView: View {
     /// Darker over something bright. Where macOS can't tell, it is a little darker all the time.
     private var shade: Double { look.style == .glass && look.liquid && !Lens.on && look.adapts ? (LightMeter.ready ? (model.bright ? 1 : 0) : 0.5) : 0 }
     private var scheme: ColorScheme { pale && grown ? .light : .dark }
-    private var mood: DawnLine.Mood { showsMedia && look.coverGlow ? .music : bat.present && bat.charging && !act.locked ? .charge(Double(bat.percent) / 100) : .calm }
     var body: some View {
-        let s = size, shape = shape, two = second, d = drop, dark = Skin(.solid)
-        let whole = whole
-        GlassGroup {
-            ZStack(alignment: .top) {
-                if let l = two {
-                    ZStack { LiveDrop(live: l, size: d).id(l).transition(Effects.swap) }.modifier(Budding(gap: Droplet.away, size: d, skin: dark))
-                        .offset(x: s.width / 2 - model.lip + d / 2, y: (hangs ? 3 : 0) + (model.near ? 1 : 0)).transition(.modifier(active: Budding(gap: -d, size: d, skin: dark), identity: Budding(gap: Droplet.away, size: d, skin: dark)))
-                }
-                IslandBody(look: look, size: whole, shape: shape, light: pale, depth: look.depth + (look.style == .light && listens && !model.bright ? 0.5 : 0), shade: shade, grown: grown) {
-                    ZStack(alignment: .top) {
-                        if model.open, look.coverGlow, model.tab == .now, let a = media.art { Glow(art: a, full: look.style == .custom && look.player == .glass).opacity(look.liquid ? 0.4 : 1).frame(width: s.width, height: s.height).mask { if look.liquid, Lens.on { LensBody.pool(shape) } else { Rectangle() } }.transition(.opacity) }
-                        inside
-                    }.environment(\.colorScheme, scheme)
-                } edge: { shape in if s.height > 0 {
-                    if grown, look.style == .custom, edge == nil, let r = look.skin.rim { shape.stroke(r, lineWidth: 2.4).mask(alignment: .bottom) { Rectangle().padding(.top, hangs ? 1.5 : 0) } }
-                    if grown, edge == nil, look.liquid, !Lens.on { LinearGradient(colors: [.white.opacity(0), .white.opacity(pale ? 0.5 : 0.24)], startPoint: UnitPoint(x: 0.5, y: 0.35), endPoint: .bottom).mask { shape.stroke(.black, lineWidth: 1.6) } }
-                    if let e = edge { shape.stroke(e, lineWidth: CGFloat(look.outlineWidth) * 2).mask(alignment: .bottom) { Rectangle().padding(.top, hangs ? 1.5 : 0) } }
-                    if look.horizon { DawnLine(shape: shape, mood: mood, grown: grown, alerts: alerts) }
-                } }
-                .background(alignment: .top) { if listens, grown || model.near { LightMeter { v in model.lit(v) }.frame(width: s.width, height: s.height) } }
-                .scaleEffect(x: stretch, y: 1, anchor: .top)
-                .shadow(color: .black.opacity(grown && look.shadow && !look.liquid ? 0.45 : 0), radius: 14, y: 6)
-            }
-        }
+        let s = size, shape = shape, whole = whole
+        IslandBody(look: look, size: whole, shape: shape, light: pale, depth: look.depth + (look.style == .light && listens && !model.bright ? 0.5 : 0), shade: shade, grown: grown, tint: wall.color) {
+            inside.environment(\.colorScheme, scheme)
+        } edge: { shape in if s.height > 0 {
+            if grown, look.style == .custom, edge == nil, let r = look.skin.rim { shape.stroke(r, lineWidth: 2.4).mask(alignment: .bottom) { Rectangle().padding(.top, hangs ? 1.5 : 0) } }
+            if grown, edge == nil, look.liquid, !Lens.on { LinearGradient(colors: [.white.opacity(0), .white.opacity(pale ? 0.5 : 0.46)], startPoint: UnitPoint(x: 0.5, y: 0.25), endPoint: .bottom).mask { shape.stroke(.black, lineWidth: 1.6) } }
+            if let e = edge { shape.stroke(e, lineWidth: CGFloat(look.outlineWidth) * 2).mask(alignment: .bottom) { Rectangle().padding(.top, hangs ? 1.5 : 0) } }
+            if look.horizon { DawnLine(shape: shape, mood: .calm, grown: grown, alerts: 0) }
+        } }
+        .background(alignment: .top) { if listens, grown || model.near { LightMeter { v in model.lit(v) }.frame(width: s.width, height: s.height) } }
+        .shadow(color: .black.opacity(grown && look.shadow && !look.liquid ? 0.45 : 0), radius: 14, y: 6)
         .padding(.top, model.top)
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark).environment(\.controlActiveState, .key).foregroundStyle(Theme.ink)
-        .onDrop(of: [.fileURL], isTargeted: nil) { p in
-            guard !act.locked else { return false }
-            if model.open, model.tab == .convert { return ConvertDesk.shared.drop(p) }
-            Haptic.tap()
-            model.pick(.shelf); return Shelf.shared.take(p) }
-        .animation(Theme.spring, value: s).animation(Theme.spring, value: two).steadyIfNeeded()
-        .onAppear { model.shape = s; model.second = two; model.side = two == nil ? 0 : d + Droplet.away }.onChange(of: s) { _, n in model.shape = n }
-        .onChange(of: two) { _, n in model.second = n; model.side = n == nil ? 0 : d + Droplet.away }
-        .onChange(of: act.current?.kind) { _, k in if let k, k != "level" { alerts += 1 } }
-        .onChange(of: act.bump) { _, _ in
-            Haptic.tap(.levelChange)
-            guard look.overshoot, !Island.calm else { return }
-            withAnimation(.easeOut(duration: 0.08)) { stretch = 1.05 }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { withAnimation(.spring(response: 0.3, dampingFraction: 0.45)) { stretch = 1 } } }
+        .onDrop(of: [.fileURL], isTargeted: nil) { p in guard !Activities.shared.locked else { return false }; Haptic.tap(); return Shelf.shared.take(p) }
+        .animation(Theme.spring, value: s).steadyIfNeeded()
+        .onAppear { model.shape = s; WallTint.shared.look() }.onChange(of: s) { _, n in model.shape = n }
+        .onChange(of: grown) { _, g in if g { WallTint.shared.look() } }
     }
     @ViewBuilder private var inside: some View {
         let under: CGFloat = real ? model.notch.height : 0, whole = whole, side = Island.pad + (hangs ? Self.flare : 0)
@@ -277,77 +160,9 @@ struct NotchView: View {
             else { TourHint(step: g).id(g.key).frame(height: model.notch.height).frame(width: whole.width, height: whole.height, alignment: .top).transition(Effects.swap) }
         }
         else if model.open || model.warm {
-            let on = model.open, room = CGSize(width: Island.openWidth + (hangs ? Self.flare * 2 : 0), height: model.openHeight)
-            OpenPanel(model: model, space: space, lead: on, close: close).padding(.top, real ? under + 6 : Island.head).padding(.horizontal, side).padding(.bottom, Island.foot).frame(width: room.width, height: room.height, alignment: .top)
+            let on = model.open
+            OpenPanel(close: close).padding(.top, real ? under + 6 : Island.head).padding(.horizontal, side).padding(.bottom, Island.foot).frame(width: Island.openWidth + (hangs ? Self.flare * 2 : 0), height: model.openHeight, alignment: .top)
                 .opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.94, anchor: .top).allowsHitTesting(on).accessibilityHidden(!on)
-        }
-        if guide != nil || model.open {}
-        else if let f = scan { FaceScan(say: f).padding(.top, real ? model.notch.height + 6 : 22).frame(width: whole.width, height: whole.height, alignment: .top).transition(.opacity.combined(with: .scale(scale: 0.7, anchor: .top))) }
-        else if let n = message { MessageCard(n: n, preview: prefs.messagePreviews).padding(.top, under + (real ? 4 : 10)).padding(.horizontal, 16).frame(width: whole.width, height: whole.height, alignment: .top).transition(.opacity) }
-        else if let g = greeting { EarCard(name: g.0, kind: g.1, power: g.2, on: g.3).padding(.top, under + (real ? 4 : 11)).padding(.horizontal, 20).frame(width: whole.width, height: whole.height, alignment: .top).transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top))) }
-        else { Group {
-            closed.frame(height: model.notch.height).padding(.horizontal, model.lip + (real ? 8 : 0)).transition(.opacity)
-            if level, case .level(_, let v, let m) = act.current { below(m ? 0 : v) }
-        }.frame(width: whole.width, height: whole.height, alignment: .top).environment(\.colorScheme, .dark) }
-    }
-    /// The level shown under the icon, for the styles that use it.
-    @ViewBuilder private func below(_ v: Double) -> some View {
-        let y = model.notch.height
-        if look.hud == .bar { HStack(spacing: 8) { Meter(value: v, tint: .white, height: 6); if real, look.hudNumber { Text("\(Int((v * 100).rounded()))").font(.system(size: 11, weight: .semibold)).monospacedDigit().frame(width: 24, alignment: .trailing) } }.padding(.horizontal, real ? 24 : 14).padding(.top, real ? y + 3 : y) }
-        else if look.hud == .slim { Meter(value: v, tint: Theme.accent, height: 3).padding(.horizontal, real ? 20 : 16).padding(.top, real ? y + 1 : y - 1) }
-    }
-
-    @ViewBuilder private var closed: some View {
-        if let c = act.current { BriefRow(b: c.brief(look, real: real), real: real, gap: model.notch.width - 14, wing: wing).id(c.kind).transition(Effects.swap) }
-        else if let l = live.first, !real || wing > 0 { row(l).font(.system(size: 12, weight: .medium)).monospacedDigit().padding(.horizontal, real ? 6 : l == .music && !hangs ? 4 : 10).id(l).transition(Effects.swap) }
-        else if showsStats, !real || wing > 0 {
-            HStack(spacing: 4) { if let g = gadget, gadgetLeft { GadgetTag(g: g) } else { readout(idle.0) }; Spacer(minLength: 0); if let g = gadget, !gadgetLeft { GadgetTag(g: g) } else { readout(idle.1) } }
-                .font(.system(size: real ? 11 : 10.5, weight: .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, real ? 2 : 10)
-        }
-    }
-    /// One activity: what it is on the left, how it is going on the right.
-    @ViewBuilder private func row(_ l: Live) -> some View {
-        let z = real ? min(20, model.notch.height - 6) : model.notch.height - 8
-        HStack(spacing: 8) {
-            // With no room for a drop, the cover still gets a place beside the timer.
-            if l != .music, showsMedia, look.duo, second == nil { Artwork(size: z) } else {
-                switch l {
-                case .convert: Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(Theme.accent)
-                case .timer: Image(systemName: timer.paused == nil ? "timer" : "pause.fill").foregroundStyle(Theme.ember)
-                case .stopwatch: Image(systemName: watch.running ? "stopwatch" : "pause.fill").foregroundStyle(Theme.ember)
-                case .download: Image(systemName: "arrow.down.circle").foregroundStyle(Theme.accent)
-                case .music: Artwork(size: z, space: space, lead: !model.open).clipShape(RoundedRectangle(cornerRadius: hangs ? 0 : z / 2, style: .continuous))
-                case .agent: Helper(size: z).padding(.leading, hangs ? -2 : 0)
-                case .asking: Image(systemName: "hand.raised.fill").foregroundStyle(Theme.ember)
-                case .awake: Image(systemName: "cup.and.saucer.fill").font(.system(size: 11)).foregroundStyle(Theme.accent)
-                }
-            }
-            if l == .music, let r = verse { SungBit(room: r).frame(maxWidth: .infinity) } else { Spacer(minLength: 0) }
-            switch l {
-            case .convert: Ring(value: job?.progress ?? 0, tint: Theme.accent) { EmptyView() }.frame(width: 14, height: 14)
-            case .timer: TimelineView(.periodic(from: .now, by: 1)) { _ in Text(Countdown.clock(timer.left)).foregroundStyle(Theme.ember) }
-            case .stopwatch: TimelineView(.periodic(from: .now, by: watch.running ? 1 : 60)) { _ in Text(Stopwatch.clock(watch.time())).foregroundStyle(Theme.ember) }
-            case .download: Text(says(.download)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(Theme.accent)
-            case .music: if let g = gadget { EarRing(value: g.percent, size: z).help("\(g.name), \(g.percent)%") }; if verse == nil || waves { Wave(on: true, tint: media.shade, style: look.wave).padding(.trailing, hangs ? 0 : 6) }
-            case .agent: EmptyView()
-            case .asking: Text(says(.asking)).lineLimit(1).foregroundStyle(Theme.ember)
-            case .awake: TimelineView(.periodic(from: .now, by: 20)) { _ in Text(says(.awake)).lineLimit(1).foregroundStyle(Theme.accent) }
-            }
-        }.accessibilityElement(children: .ignore).accessibilityLabel(words(l))
-    }
-    private func words(_ l: Live) -> String {
-        switch l { case .convert: return "Converting, \(job?.finished ?? 0) of \(job?.total ?? 0) done"; case .timer: return "Timer running"; case .stopwatch: return "Stopwatch running";
-        case .download: return "Downloading \(load?.name ?? "")"; case .music: return "Playing \(media.track?.title ?? "")"; case .agent: return "An AI agent is working"; case .asking: return "\(says(.asking)) needs you"; case .awake: return "Awake for \(says(.awake))" }
-    }
-    @ViewBuilder private func readout(_ r: Readout) -> some View {
-        switch r {
-        case .nothing: EmptyView()
-        case .battery: HStack(spacing: 3) { Text("\(bat.percent)%"); if real { Image(systemName: bat.symbol).foregroundStyle(bat.tint) } }.foregroundStyle(real ? .white : bat.tint).accessibilityLabel("Battery \(bat.percent) percent")
-        case .temperature: if let t = stats.cpuTemp { HStack(spacing: 4) { Circle().fill(Theme.heat(t)).frame(width: 5, height: 5); Text(prefs.temp(t, digits: 0)) }.accessibilityLabel("CPU \(Int(t)) degrees") }
-        case .cpu: HStack(spacing: 3) { Image(systemName: "cpu").foregroundStyle(Theme.dim); Text("\(Int((stats.cpu * 100).rounded()))%") }
-        case .memory: HStack(spacing: 3) { Image(systemName: "memorychip").foregroundStyle(Theme.dim); Text("\(Int((stats.memPressure * 100).rounded()))%") }
-        case .unread: HStack(spacing: 3) { Image(systemName: inbox.unread > 0 ? "envelope.badge" : "envelope").foregroundStyle(Theme.dim); Text("\(inbox.unread)") }
-        case .clock: TimelineView(.everyMinute) { t in Text(t.date, format: .dateTime.hour().minute()) }
         }
     }
 }
@@ -384,8 +199,6 @@ struct Brief {
     var symbol = "", words = "", value = "", after = ""
     var tint = Color.white, tone = Color.white.opacity(0.62)
     var bar: Double?, ring: Int?, ear: EarKind?, faded = false
-    /// The Lock Screen looks for your face.
-    var face: FaceDoor.Say?
     var lead: CGFloat { (ear != nil ? 30 : symbol.isEmpty ? 0 : 18) + (words.isEmpty ? 0 : 5 + min(180, Island.width(words))) }
     var trail: CGFloat { (bar != nil ? 78 : 0) + (ring != nil ? 20 : 0) + (value.isEmpty ? 0 : max(bar != nil ? 24 : 0, Island.width(value)) + (bar != nil || ring != nil ? 7 : 0)) + (after.isEmpty ? 0 : 23) }
     /// How far to reach on each side of a camera, and the full width of a floating island.
@@ -412,7 +225,7 @@ extension Transient {
             if look.ears == .icon { return Brief(symbol: k.symbol, words: n, value: on ? "" : "Disconnected", after: on && p.lowest == nil ? "checkmark.circle.fill" : "", ring: on ? p.lowest : nil) }
             return Brief(value: on ? "" : "Off", after: on && p.lowest == nil ? "checkmark.circle.fill" : "", ring: on ? p.lowest : nil, ear: k, faded: !on)
         case .focus(let n, let s, let on): return Brief(symbol: s, words: n, value: on ? "On" : "Off", tint: Theme.accent)
-        case .lock(let l): var b = Brief(symbol: l ? "lock.fill" : "lock.open.fill"); if l { b.face = FaceLock.shared.say }; return b
+        case .lock(let l): return Brief(symbol: l ? "lock.fill" : "lock.open.fill")
         case .event(let title, let m): return Brief(symbol: "calendar", words: title, value: "in \(m) min", tint: Theme.accent)
         case .heat(let c): return Brief(symbol: "thermometer.high", words: "Hot CPU", value: Prefs.shared.temp(c), tint: Theme.flare, tone: Theme.flare)
         case .timerDone(let m): return Brief(symbol: "timer", words: "Time's up", value: m > 0 ? "\(m) min" : "Done", tint: Theme.ember)
@@ -436,7 +249,6 @@ struct BriefRow: View {
     private var lead: some View {
         HStack(spacing: 5) {
             if let k = b.ear { EarSpin(kind: k).frame(width: 30, height: 24).opacity(b.faded ? 0.45 : 1).accessibilityLabel("\(k.title) \(b.faded ? "disconnected" : "connected")") }
-            else if let f = b.face { FaceMark(say: f, size: 18).frame(width: 18) }
             else if !b.symbol.isEmpty { Image(systemName: b.symbol).morphs().foregroundStyle(b.tint).frame(width: 18) }
             if !b.words.isEmpty { Text(b.words).truncationMode(.tail) }
         }
@@ -467,57 +279,17 @@ struct Glow: View {
     private static var last: (NSImage, NSImage)?
     static func small(_ i: NSImage) -> NSImage { if let l = last, l.0 === i { return l.1 }; let n = i.soft(); last = (i, n); return n }
 }
+/// The open notch: the shelf, and the way into the app.
 struct OpenPanel: View {
-    @ObservedObject var extras = Tools.shared
-    @ObservedObject var model: NotchModel
-    @ObservedObject var prefs = Prefs.shared
-    var space: Namespace.ID?, lead = true
     let close: () -> Void
     var body: some View {
-        let tabs = NotchModel.Tab.shown(prefs.look)
         VStack(spacing: Island.stripGap) {
-            ZStack(alignment: .top) { ForEach(model.pages, id: \.self) { t in
-                let on = t == model.tab, side: CGFloat = (tabs.firstIndex(of: t) ?? 0) < (tabs.firstIndex(of: model.tab) ?? 0) ? -1 : 1
-                page(t).opacity(on ? 1 : 0).offset(x: on || t == model.last ? 0 : 34 * side).transaction { if !on, $0.animation != nil { $0.animation = .easeOut(duration: 0.1) } }.allowsHitTesting(on).accessibilityHidden(!on)
-                    .transition(.asymmetric(insertion: .offset(x: 34 * model.way).combined(with: .opacity), removal: .opacity.animation(.easeOut(duration: 0.1))))
-            } }.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top) // a page that is too tall must never push the buttons out of place
-            PageStrip(model: model)
-        }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .onAppear { if !tabs.contains(model.tab) { model.tab = tabs[0] } }
-    }
-    @ViewBuilder func page(_ t: NotchModel.Tab) -> some View {
-        switch t {
-        case .now: NowTab(space: space, lead: lead)
-        case .inbox: InboxTab(seen: model.open && model.tab == .inbox)
-        case .shelf: ShelfTab()
-        case .calendar: CalendarTab()
-        case .convert: ConvertTab()
-        case .timer: TimerTab()
-        case .activity: ActivityTab()
-        case .power: PowerTab()
-        case .tools: ToolsTab(close: close)
-        case .agents: AgentsView()
-        case .notes: ScratchView(bare: true).padding(.horizontal, -12)
-        case .weather: WeatherTab()
-        case .mixer: MixerTab()
-        case .camera: MirrorView().clipShape(RoundedRectangle(cornerRadius: Island.inner, style: .continuous))
-        }
-    }
-}
-
-/// A small creature made of blocks that keeps you company while a coding assistant works. Drawn here, one block at a time.
-struct Helper: View {
-    let size: CGFloat
-    private static let steps = [["..o...o..", "...ooo...", ".ooooooo.", "oo.ooo.oo", "ooooooooo", ".o.....o."], ["...o.o...", "...ooo...", ".ooooooo.", "oo.ooo.oo", "ooooooooo", "..o...o.."]]
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: Island.calm ? 60 : 0.6)) { t in
-            let n = Int(t.date.timeIntervalSinceReferenceDate / 0.6) % 2, u = size / 7.5
-            HStack(spacing: 4) {
-                Canvas { c, _ in for (y, l) in Self.steps[n].enumerated() { for (x, s) in l.enumerated() where s == "o" { c.fill(Path(CGRect(x: CGFloat(x) * u, y: CGFloat(y) * u, width: u + 0.3, height: u + 0.3)), with: .color(Theme.ember)) } } }.frame(width: u * 9, height: u * 6)
-                Image(systemName: "sparkle").font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(Theme.ember).opacity(n == 0 ? 1 : 0.55)
-            }
-        }
+            ShelfTab().frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top) // a shelf that is too tall must never push the button out of place
+            Button { Haptic.tap(); close(); MainWindow.shared.show() } label: {
+                HStack(spacing: 7) { Image(systemName: "macwindow").font(.system(size: 12, weight: .semibold)); Text("Open Onset").font(.system(size: 12.5, weight: .semibold)) }
+                    .foregroundStyle(Theme.ink).frame(maxWidth: .infinity).frame(height: Island.strip).background(Theme.ink.opacity(0.15), in: Capsule()).overlay { Capsule().strokeBorder(Theme.ink.opacity(0.22), lineWidth: 0.8) }.contentShape(Capsule())
+            }.buttonStyle(Press()).help("Everything else is in the app")
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

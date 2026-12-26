@@ -28,24 +28,18 @@ final class Clipboard: ObservableObject {
     private var p: ClipPrefs { live ? Tools.shared.clip : ClipPrefs() }
     private var keeps: Bool { !live || Prefs.shared.clipboardOn || Tools.shared.has(.clipHistory) }
     func refresh() {
-        timer?.invalidate(); timer = nil; let t = Tools.shared
+        timer?.invalidate(); timer = nil
         if keeps { if p.keep, !loaded { load() } } else if !clips.isEmpty { clips = [] }
         if !p.keep || !keeps { disk.async { try? FileManager.default.removeItem(at: Self.store) } } else { save() }
-        guard keeps || t.has(.cleanLinks) || t.has(.clipClear) else { return }
+        guard keeps else { return }
         seen = board.changeCount; changedAt = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in self?.check() }; timer?.tolerance = 0.25
-        if watching.isEmpty {
-            watching.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in if Tools.shared.has(.clipClear), Tools.shared.clip.clearSleep { self?.empty() } })
-            watching.append(DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in if Tools.shared.has(.clipClear), Tools.shared.clip.clearLock { self?.empty() } })
-        }
     }
     func empty() { board.clearContents(); seen = board.changeCount }
     func check() {
-        if live, Tools.shared.has(.clipClear), p.clearAfter > 0, Date().timeIntervalSince(changedAt) > Double(p.clearAfter), board.types?.isEmpty == false { empty(); changedAt = Date() }
         guard board.changeCount != seen else { return }
         seen = board.changeCount; changedAt = Date(); let types = Set((board.types ?? []).map(\.rawValue)); guard types.isDisjoint(with: Self.hidden) else { return }
         let app = live ? NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" : ""
-        if live, Tools.shared.has(.cleanLinks) { cleanNow(quiet: true) }
         guard keeps, !p.skip.contains(app), let c = read(app), !(live && p.sensitive && Self.secret(c)) else { return }
         add(c)
     }
@@ -103,20 +97,8 @@ final class Clipboard: ObservableObject {
             self.board.clearContents(); self.board.writeObjects(old.filter { !$0.isEmpty }.map { d in let i = NSPasteboardItem(); d.forEach { i.setData($1, forType: $0) }; return i }); self.seen = self.board.changeCount
         }
     }
-    func pastePlain() { guard AXIsProcessTrusted() else { KeyTap.ask(); return }; guard let s = board.string(forType: .string) else { Chime.refuse(); return }; paste { board.clearContents(); board.setString(s, forType: .string) } }
     /// Pastes only the words and puts back what was on the clipboard.
     func pasteWords(_ s: String) { guard AXIsProcessTrusted() else { KeyTap.ask(); return }; paste { board.clearContents(); board.setString(s, forType: .string) } }
-    func insert(_ s: Snippet) {
-        let f = Snippet.fill(s.text, clipboard: board.string(forType: .string) ?? ""); paste { board.clearContents(); board.setString(f.text, forType: .string) }
-        if f.back > 0, f.back < 2000 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { for _ in 0..<f.back { Keyboard.press(CGKeyCode(kVK_LeftArrow), [.maskSecondaryFn, .maskNumericPad]) } } }
-        if Tools.shared.keys.snippetSound { Chime.play("Pop") }
-    }
-    func cleanNow(quiet: Bool = false) {
-        guard board.types?.contains(.fileURL) != true, let s = board.string(forType: .string), let c = Links.cleanText(s, extra: p.linkRemove, keep: p.linkKeep) else { if !quiet { Banner.shared.show("No tracking found", symbol: "link") }; return }
-        // Text with formatting keeps it unless it is only a link.
-        guard !quiet || !s.contains(where: \.isWhitespace) || board.types?.contains(.rtf) != true else { return }
-        board.clearContents(); board.setString(c, forType: .string); seen = board.changeCount; if !quiet { Banner.shared.show("Link cleaned", symbol: "link") }
-    }
 
     // MARK: Saving
 
@@ -242,130 +224,12 @@ struct ClipView: View {
     }
 }
 
-/// A searchable list of snippets.
-final class SnippetPicker: ObservableObject {
-    static let shared = SnippetPicker()
-    @Published var query = "" { didSet { index = 0 } }
-    @Published var index = 0
-    private var panel: KeyPanel?
-    var list: [Snippet] { Tools.shared.keys.snippets.filter { query.isEmpty || Fuzzy.score(query, $0.name + " " + $0.trigger + " " + $0.text.prefix(80)) != nil } }
-    func show() { guard panel == nil else { hide(); return }; query = ""; index = 0; let p = KeyPanel.make(NSSize(width: 460, height: 340), SnippetList()); p.onClose = { [weak self] in self?.hide() }; p.onKey = { [weak self] in self?.key($0) ?? false }; panel = p; p.makeKeyAndOrderFront(nil) }
-    func hide() { let p = panel; panel = nil; p?.onClose = nil; p?.orderOut(nil) }
-    func use(_ s: Snippet) { hide(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { Clipboard.shared.insert(s) } }
-    private func key(_ e: NSEvent) -> Bool {
-        switch Int(e.keyCode) { case kVK_Escape: hide(); case kVK_DownArrow: index = min(max(0, list.count - 1), index + 1); case kVK_UpArrow: index = max(0, index - 1); case kVK_Return: if list.indices.contains(index) { use(list[index]) }; default: return false }; return true
-    }
-}
-struct SnippetList: View {
-    @ObservedObject var s = SnippetPicker.shared
-    @FocusState private var typing: Bool
-    var body: some View {
-        VStack(spacing: 0) {
-            TextField("Search snippets", text: $s.query).textFieldStyle(.plain).font(.system(size: 16)).focused($typing).padding(.horizontal, 18).frame(height: 50); Divider().overlay(.white.opacity(0.1))
-            ScrollView { VStack(spacing: 2) { ForEach(Array(s.list.enumerated()), id: \.element.id) { i, x in
-                HStack { VStack(alignment: .leading, spacing: 1) { Text(x.name.isEmpty ? String(x.text.prefix(40)) : x.name).font(.system(size: 13)); Text(x.text.prefix(70)).font(.system(size: 11)).foregroundStyle(Theme.dim) }.lineLimit(1); Spacer(); Text(x.trigger).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.dim) }
-                    .padding(.horizontal, 10).frame(height: 42).background(i == s.index ? Theme.accent.opacity(0.28) : .clear, in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle()).onTapGesture { s.use(x) } } }.padding(8) }
-        }.frame(width: 460, height: 340).modifier(PanelBack()).onAppear { typing = true }
-    }
-}
-
-// MARK: Finder
+// MARK: File names
 
 enum FinderHelp {
-    /// The folder of the front Finder window, or the desktop. macOS asks once for permission.
-    static func folder(_ done: @escaping (URL?) -> Void) {
-        DispatchQueue.global().async {
-            let r = run("/usr/bin/osascript", ["-e", "tell application \"Finder\" to return POSIX path of (insertion location as alias)"]), s = String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            DispatchQueue.main.async { if r.code == 0, !s.isEmpty { done(URL(fileURLWithPath: s, isDirectory: true)) } else { Banner.shared.show("Allow Onset to control Finder in Privacy settings", symbol: "folder.badge.questionmark"); done(nil) } }
-        }
-    }
+    /// A name nothing in the folder has yet.
     static func free(_ name: String, in dir: URL) -> URL {
         let b = (name as NSString).deletingPathExtension, e = (name as NSString).pathExtension; var u = dir.appendingPathComponent(name), n = 2
         while FileManager.default.fileExists(atPath: u.path) { u = dir.appendingPathComponent(e.isEmpty ? "\(b) \(n)" : "\(b) \(n).\(e)"); n += 1 }; return u
-    }
-    static func put(_ d: Data, _ name: String) {
-        folder { f in guard let f else { return }; let u = free(name, in: f); do { try d.write(to: u, options: .withoutOverwriting); NSWorkspace.shared.activateFileViewerSelecting([u]) } catch { Banner.shared.show("That folder can't be written to", symbol: "lock") } }
-    }
-    static func newFile() { let n = Tools.shared.clip.newName.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespaces); put(Data(), n.isEmpty ? "Untitled.txt" : n) }
-    static func pastePicture() { let b = NSPasteboard.general; guard let d = b.data(forType: .png) ?? b.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }) else { return }; put(d, NamePattern.fill("Picture {date} at {time}", app: "", number: 1) + ".png") }
-}
-
-/// Opens a small shelf beside the pointer when files are shaken while being dragged.
-final class ShelfNear {
-    static let shared = ShelfNear()
-    private var monitor: Any?, turns: [Double] = [], dir = 0.0, lastX = 0.0, peak = 0.0, panel: NSPanel?, count = 0
-    func start() {
-        guard monitor == nil else { return }; count = NSPasteboard(name: .drag).changeCount
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { [weak self] e in
-            guard let self else { return }; let b = NSPasteboard(name: .drag)
-            if e.type != .leftMouseDragged { self.count = b.changeCount; self.turns = []; self.dir = 0; self.lastX = 0; if e.type == .leftMouseUp { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if Shelf.shared.files.isEmpty { self.hide() } } }; return }
-            guard self.panel == nil, !Wheel.shared.visible, b.changeCount != self.count, b.types?.contains(.fileURL) == true else { return }
-            if Tools.shared.clip.shiftShelf, NSEvent.modifierFlags.contains(.shift) { self.show(); return }
-            if Tools.shared.clip.shake, self.shook(x: NSEvent.mouseLocation.x, at: CACurrentMediaTime()) { self.show() }
-        }
-    }
-    func stop() { if let m = monitor { NSEvent.removeMonitor(m) }; monitor = nil; hide() }
-    /// Three quick changes of direction, each at least 24 points long.
-    func shook(x: Double, at t: Double) -> Bool {
-        if dir == 0 { if lastX == 0 { lastX = x; peak = x }; if abs(x - lastX) > 24 { dir = x > lastX ? 1 : -1; peak = x }; return false }
-        if (x - peak) * dir > 0 { peak = x } else if (peak - x) * dir > 24 { dir = -dir; peak = x; turns = turns.filter { t - $0 < 0.8 } + [t] }
-        if turns.count >= 3 { turns = []; dir = 0; lastX = 0; return true }; return false
-    }
-    func show() {
-        guard panel == nil else { return }; let m = NSEvent.mouseLocation, p = KeyPanel.make(NSSize(width: 250, height: 210), NearShelf(), at: NSPoint(x: m.x + 24, y: m.y - 105)); p.orderFrontRegardless(); panel = p
-    }
-    func hide() { panel?.orderOut(nil); panel = nil }
-}
-struct NearShelf: View {
-    @ObservedObject var s = Shelf.shared
-    @State private var over = false
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack { Text(s.files.isEmpty ? "Drop files here" : s.files.count == 1 ? "1 file" : "\(s.files.count) files").font(.system(size: 12.5, weight: .semibold)); Spacer(); Button { ShelfNear.shared.hide() } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(Theme.dim).accessibilityLabel("Close") }
-            ScrollView { LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 8) { ForEach(s.files, id: \.self) { u in VStack(spacing: 3) { Image(nsImage: NSWorkspace.shared.icon(forFile: u.path)).resizable().frame(width: 40, height: 40); Text(u.lastPathComponent).font(.system(size: 10)).lineLimit(1).truncationMode(.middle) }.contentShape(Rectangle()).onTapGesture(count: 2) { NSWorkspace.shared.open(u) }.onDrag { NSItemProvider(object: u as NSURL) }.contextMenu { Button("Open") { NSWorkspace.shared.open(u) }; Button("Remove") { s.remove(u) }; Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([u]) } } } } }
-            if !s.files.isEmpty { HStack { Button("AirDrop") { s.airDrop() }; Spacer(); Button("Clear") { s.clear() } }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Theme.accent) }
-        }.padding(14).frame(width: 250, height: 210).background(over ? Theme.accent.opacity(0.2) : .clear).modifier(PanelBack(corner: 18)).onDrop(of: [.fileURL], isTargeted: $over) { s.take($0) }
-    }
-}
-
-/// Offers to install the app from a disk image as soon as it opens.
-final class DiskImages {
-    static let shared = DiskImages()
-    private var watch: Any?
-    func start() { guard watch == nil else { return }; watch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] n in if let u = n.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL { self?.mounted(u) } } }
-    func stop() { if let w = watch { NSWorkspace.shared.notificationCenter.removeObserver(w) }; watch = nil }
-    /// The one app at the top of a disk image, or nil when there are several or an installer to run.
-    static func app(in v: URL) -> URL? {
-        let l = (try? FileManager.default.contentsOfDirectory(at: v, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? [], a = l.filter { $0.pathExtension == "app" }
-        guard a.count == 1, !l.contains(where: { ["pkg", "mpkg"].contains($0.pathExtension) }), !FileManager.default.fileExists(atPath: v.appendingPathComponent(".no-install").path) else { return nil }; return a[0]
-    }
-    private static func image(of v: URL) -> URL? {
-        guard let o = try? PropertyListSerialization.propertyList(from: run("/usr/bin/hdiutil", ["info", "-plist"]).out, format: nil) as? [String: Any], let l = o["images"] as? [[String: Any]] else { return nil }
-        return l.first { ($0["system-entities"] as? [[String: Any]] ?? []).contains { $0["mount-point"] as? String == v.path } }.flatMap { $0["image-path"] as? String }.map { URL(fileURLWithPath: $0) }
-    }
-    private func mounted(_ v: URL) {
-        guard let app = Self.app(in: v) else { return }
-        DispatchQueue.global().async {
-            guard let img = Self.image(of: v), !img.path.hasPrefix("/private/var"), !img.path.hasPrefix("/System") else { return }
-            DispatchQueue.main.async {
-                let p = Tools.shared.clip, name = app.deletingPathExtension().lastPathComponent, dir = p.userApps ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications") : URL(fileURLWithPath: "/Applications"), to = dir.appendingPathComponent(app.lastPathComponent), old = FileManager.default.fileExists(atPath: to.path)
-                let a = NSAlert(); a.messageText = "Install \(name)?"; a.informativeText = (old ? "This replaces the copy you have, which moves to the Trash. " : "") + "Onset copies it to \(p.userApps ? "your own Applications folder" : "Applications") and ejects the disk image."
-                a.icon = NSWorkspace.shared.icon(forFile: app.path); a.addButton(withTitle: old ? "Replace" : "Install"); a.addButton(withTitle: "Not Now"); let c = NSButton(checkboxWithTitle: "Move the disk image to the Trash", target: nil, action: nil); c.state = p.trashImage && img.path.contains("/Downloads/") ? .on : .off; a.accessoryView = c; c.sizeToFit()
-                NSApp.activate(ignoringOtherApps: true); guard a.runModal() == .alertFirstButtonReturn else { return }; let bin = c.state == .on
-                FacePass.shared.ask(.installs, "Install \(name)") { DispatchQueue.global().async { let e = Self.install(app, to: to, volume: v, image: bin ? img : nil); DispatchQueue.main.async { if let e { let x = NSAlert(); x.messageText = "\(name) couldn't be installed"; x.informativeText = e; x.runModal() } else { Banner.shared.show("\(name) is installed", symbol: "checkmark.circle"); NSWorkspace.shared.activateFileViewerSelecting([to]) } } } }
-            }
-        }
-    }
-    /// Copies beside the old app first, so a failed copy never leaves you without one.
-    static func install(_ app: URL, to: URL, volume: URL?, image: URL?) -> String? {
-        let fm = FileManager.default, part = to.deletingLastPathComponent().appendingPathComponent(".onset-\(UUID().uuidString).app")
-        if NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.standardizedFileURL == to.standardizedFileURL }) { return "It is open. Quit it, then open the disk image again." }
-        do {
-            try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true); defer { try? fm.removeItem(at: part) }
-            let c = run("/usr/bin/ditto", [app.path, part.path]); guard c.code == 0 else { return "The copy didn't finish. " + c.err.prefix(200) }
-            if fm.fileExists(atPath: to.path) { try fm.trashItem(at: to, resultingItemURL: nil) }; try fm.moveItem(at: part, to: to)
-        } catch { return error.localizedDescription }
-        if let v = volume { run("/usr/bin/hdiutil", ["detach", v.path]) }; if let i = image { try? fm.trashItem(at: i, resultingItemURL: nil) }
-        return nil
     }
 }

@@ -43,17 +43,24 @@ enum ClockFace: String, Codable, CaseIterable, Identifiable {
 enum LockPlan {
     /// How far down it all reaches. Below that the password field stays as macOS draws it.
     static let reach = 0.8
-    static let clock = 62.0, top = 258.0, cover = 384.0, gap = 16.0, playerHeight = 162.0, wide = 416.0, thumb = 76.0, card = 222.0, words = 430.0, aside = 48.0
+    static let clock = 62.0, top = 258.0, cover = 384.0, gap = 16.0, playerHeight = 162.0, wide = 416.0, thumb = 76.0, card = 222.0
     /// With the words under it, the cover makes room for three lines and the player stays where it is.
-    static let less = 236.0, lines = 134.0
+    static let less = 262.0, lines = 120.0
+    /// The large cover of the dark stage, with the player under it.
+    static let grand = 440.0
     static var player: Double { top + cover + gap }
     /// The player holds a small cover of its own when there is no large one, and is taller then.
     static func box(big: Bool) -> (y: Double, height: Double) { big ? (player, playerHeight) : (player - 34, card) }
     static func scale(_ height: CGFloat) -> CGFloat { min(1.3, max(0.62, height / 1117)) }
-    /// The room for the words beside the song, never more than a third of the display.
-    static func words(_ s: CGSize) -> CGRect {
-        let k = scale(s.height), x = s.width / 2 + (wide / 2 + aside) * k, w = min(words * k, s.width - x - 40 * k)
-        return CGRect(x: x, y: top * k, width: max(0, w), height: (cover + gap + playerHeight) * k)
+    /// The large cover and its player on the dark stage: at the left, or in the middle while there are no words.
+    static func stage(_ s: CGSize, words: Bool) -> CGRect {
+        let k = scale(s.height), w = grand * k
+        return CGRect(x: words ? max(40 * k, s.width * 0.29 - w / 2) : (s.width - w) / 2, y: top * k, width: w, height: (grand + gap + playerHeight) * k)
+    }
+    /// The words at its right.
+    static func aside(_ s: CGSize) -> CGRect {
+        let k = scale(s.height), c = stage(s, words: true), x = max(c.maxX + 56 * k, s.width * 0.5), w = min(760 * k, s.width - x - 48 * k)
+        return CGRect(x: x, y: c.minY, width: max(0, w), height: c.height)
     }
     /// The room for the words between the cover and the player. Without a large cover they stand right above the player.
     static func under(_ s: CGSize, big: Bool) -> CGRect {
@@ -62,7 +69,7 @@ enum LockPlan {
     }
     /// Where the clock's numbers fall on a cover that fills the scene, from 0 to 1 and from the top left.
     static func numbers(_ s: CGSize) -> CGRect {
-        let k = scale(s.height), tall = s.height * reach, side = max(s.width, tall), left = (side - s.width) / 2, top = (side - tall) / 2, w = min(s.width, 520 * k)
+        let k = scale(s.height), side = max(s.width, s.height), left = (side - s.width) / 2, top = (side - s.height) / 2, w = min(s.width, 520 * k)
         return CGRect(x: (left + (s.width - w) / 2) / side, y: (top + (clock + 30) * k) / side, width: w / side, height: 100 * k / side)
     }
 }
@@ -108,57 +115,87 @@ struct LockClock: View {
     }
 }
 
-/// The song on the Lock Screen: the cover, a glass player under it and the words beside them. Your wallpaper stays clear around it.
+/// What lies behind the song: nothing on your wallpaper, a dark veil, or the cover itself with the time on it. It reaches over the whole
+/// screen but leaves the password field as macOS draws it.
+struct LockBack: View {
+    let size: CGSize
+    @ObservedObject var m = Media.shared
+    @ObservedObject var p = Prefs.shared
+    @ObservedObject var cut = Standout.shared
+    @ObservedObject var alive = MovingCovers.shared
+    @State private var up = Island.calm
+    private var moves: Bool { alive.on && !alive.still }
+    /// Apple's moving cover is on show, and nothing can stand in front of the clock then.
+    private var film: Bool { moves && alive.player != nil }
+    var body: some View {
+        let k = LockPlan.scale(size.height)
+        ZStack(alignment: .top) {
+            if p.lock.mode == .stage {
+                // Lighter at the top, where macOS draws the time.
+                LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0), .init(color: .black.opacity(0.4), location: 0.2), .init(color: .black.opacity(0.66), location: 0.34), .init(color: .black.opacity(0.7), location: 1)], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [.black.opacity(0), .black.opacity(0.45)], center: .center, startRadius: size.height * 0.2, endRadius: size.width * 0.62)
+            } else if p.lock.mode == .photo, let a = m.art {
+                still(a, alive.player).frame(width: size.width, height: size.height).clipped()
+                LinearGradient(stops: [.init(color: .black.opacity(0.28), location: 0), .init(color: .black.opacity(0.10), location: 0.3), .init(color: .black.opacity(0.42), location: 1)], startPoint: .top, endPoint: .bottom)
+                LockClock(k: k).padding(.top, LockPlan.clock * k)
+                if p.lock.depth, !film, let i = cut.image { still(i).frame(width: size.width, height: size.height).clipped().mask(LinearGradient(stops: [.init(color: .black, location: 0.17), .init(color: .clear, location: 0.23)], startPoint: .top, endPoint: .bottom)).transition(.opacity) }
+            }
+        }.frame(width: size.width, height: size.height).opacity(up ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
+            .mask { ZStack { Color.black.opacity(p.lock.mode == .stage ? 0.6 : 0.42); if let g = Self.hole(size) { Image(decorative: g, scale: 1).resizable() } } }
+            .onAppear { withAnimation(.easeOut(duration: 0.6)) { up = true } }
+            .onReceive(m.$art) { a in if p.lock.mode == .photo, p.lock.depth { cut.want(a, clock: LockPlan.numbers(size)) } }
+    }
+    private static var last: (CGSize, CGImage?)?
+    private static func hole(_ s: CGSize) -> CGImage? { if let l = last, l.0 == s { return l.1 }; let g = LiveWall.gap(s); last = (s, g); return g }
+    /// When the cover drifts, what is cut out of it drifts with it.
+    @ViewBuilder private func still(_ i: NSImage, _ v: AVPlayer? = nil) -> some View { if moves { LiveCover(image: i, player: v, moving: m.playing, reach: 1) } else { Image(nsImage: i).resizable().interpolation(.high).aspectRatio(contentMode: .fill) } }
+}
+
+/// The song on the Lock Screen: the cover, a glass player under it and the words, under the cover or at its right.
 struct LockScene: View {
     let size: CGSize
     @ObservedObject var m = Media.shared
     @ObservedObject var p = Prefs.shared
     @ObservedObject var l = Lyrics.shared
-    @ObservedObject var cut = Standout.shared
     @ObservedObject var alive = MovingCovers.shared
     @State private var up = Island.calm
-    private var full: Bool { p.lock.fill && m.art != nil }
-    private var moves: Bool { alive.on && !alive.still }
-    /// Apple's moving cover is on show, and nothing can stand in front of the clock then.
-    private var film: Bool { moves && alive.player != nil }
     var body: some View {
-        let k = LockPlan.scale(size.height), tall = size.height * LockPlan.reach, under = p.lock.under, big = p.lock.big && !full && m.art != nil, w = under ? LockPlan.under(size, big: big) : LockPlan.words(size)
-        // Without words the cover keeps its full size.
-        let less = under && p.lock.words && !l.lines.isEmpty
-        ZStack(alignment: .top) {
-            if full, let a = m.art {
-                still(a, alive.player).frame(width: size.width, height: tall).clipped().mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.84), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)).opacity(up ? 1 : 0)
-                LockClock(k: k).padding(.top, LockPlan.clock * k)
-                if p.lock.depth, !film, let i = cut.image { still(i).frame(width: size.width, height: tall).clipped().mask(LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .clear, location: 0.72)], startPoint: .top, endPoint: .bottom)).transition(.opacity).allowsHitTesting(false) }
+        let k = LockPlan.scale(size.height), tall = size.height * LockPlan.reach, sung = p.lock.words && !l.lines.isEmpty, stage = p.lock.mode == .stage && m.art != nil
+        ZStack(alignment: .topLeading) {
+            if stage {
+                let c = LockPlan.stage(size, words: sung), w = LockPlan.aside(size)
+                LockSong(k: k, big: true, side: LockPlan.grand, stage: true).offset(x: c.minX, y: c.minY + (up ? 0 : 36 * k)).opacity(up ? 1 : 0)
+                if sung { SungColumn(size: 38 * k, height: w.height, after: 8).frame(width: w.width, height: w.height).offset(x: w.minX, y: w.minY).opacity(up ? 1 : 0) }
+            } else {
+                let big = p.lock.big && m.art != nil, w = LockPlan.under(size, big: big)
+                // Without words the cover keeps its full size.
+                LockSong(k: k, big: big, side: sung ? LockPlan.less : LockPlan.cover).frame(width: size.width).offset(y: LockPlan.top * k + (up ? 0 : 36 * k)).opacity(up ? 1 : 0)
+                if sung { SungColumn(size: 25 * k, height: w.height, middle: true, after: big ? 1 : 3).frame(width: w.width, height: w.height).offset(x: w.minX, y: w.minY) }
             }
-            LockSong(k: k, big: big, side: less ? LockPlan.less : LockPlan.cover).padding(.top, LockPlan.top * k).offset(y: up ? 0 : 36 * k).opacity(up ? 1 : 0)
-            if p.lock.words, w.width > 200 { SungColumn(size: (under ? 25 : 32) * k, height: w.height, middle: under, after: under ? big ? 1 : 3 : 8).frame(width: w.width, height: w.height).position(x: w.midX, y: w.midY) }
-        }.frame(width: size.width, height: tall, alignment: .top).foregroundStyle(.white).environment(\.colorScheme, .dark)
+        }.frame(width: size.width, height: tall, alignment: .topLeading).foregroundStyle(.white).environment(\.colorScheme, .dark)
+            .animation(Island.calm ? nil : .spring(response: 0.6, dampingFraction: 0.88), value: sung)
             .onAppear { withAnimation(.spring(response: 0.7, dampingFraction: 0.9)) { up = true }; alive.want(true); Outputs.shared.refresh() }.onDisappear { alive.want(false) }
-            .onReceive(m.$art) { a in if p.lock.fill, p.lock.depth { cut.want(a, clock: LockPlan.numbers(size)) } }
     }
-    /// When the cover drifts, what is cut out of it drifts with it.
-    @ViewBuilder private func still(_ i: NSImage, _ v: AVPlayer? = nil) -> some View { if moves { LiveCover(image: i, player: v, moving: m.playing, reach: 0.8) } else { Image(nsImage: i).resizable().interpolation(.high).aspectRatio(contentMode: .fill) } }
 }
 
 /// The cover and the player as one piece. A click on the cover tucks it into the player, and another brings it back.
 struct LockSong: View {
-    let k: CGFloat, big: Bool; var side = LockPlan.cover
+    let k: CGFloat, big: Bool; var side = LockPlan.cover, stage = false
     @ObservedObject var m = Media.shared
     @ObservedObject var p = Prefs.shared
     @ObservedObject var alive = MovingCovers.shared
     private var moves: Bool { alive.on && !alive.still }
     var body: some View {
-        let wide = LockPlan.wide * k, cover = side * k, small = LockPlan.thumb * k, box = LockPlan.box(big: big), down = (box.y - LockPlan.top) * k, z = big ? cover : small
+        let wide = (stage ? side : LockPlan.wide) * k, cover = side * k, small = LockPlan.thumb * k, box = LockPlan.box(big: big), down = stage ? (side + LockPlan.gap) * k : (box.y - LockPlan.top) * k, z = big ? cover : small
         ZStack(alignment: .topLeading) {
             LockPlayer(k: k, big: big).frame(width: wide, height: box.height * k).offset(y: down)
             if let a = m.art {
-                Button { if !p.lock.fill { withAnimation(Island.calm ? .easeOut(duration: 0.15) : .spring(response: 0.46, dampingFraction: 0.86)) { p.lock.big.toggle() } } } label: {
+                Button { if !stage { withAnimation(Island.calm ? .easeOut(duration: 0.15) : .spring(response: 0.46, dampingFraction: 0.86)) { p.lock.big.toggle() } } } label: {
                     Group { if moves, big { LiveCover(image: alive.layers?.back ?? a, front: alive.layers?.front, player: alive.player, moving: m.playing) } else { Image(nsImage: a).resizable().interpolation(.high).aspectRatio(contentMode: .fill) } }
-                        .frame(width: z, height: z).clipShape(RoundedRectangle(cornerRadius: big ? 14 * k : 18 * k, style: .continuous)).contentShape(Rectangle())
+                        .frame(width: z, height: z).clipShape(RoundedRectangle(cornerRadius: stage ? 20 * k : big ? 14 * k : 18 * k, style: .continuous)).contentShape(Rectangle())
                 }.buttonStyle(.plain).shadow(color: .black.opacity(big ? 0.34 : 0.16), radius: big ? 24 * k : 6, y: big ? 12 * k : 2)
                     .scaleEffect(m.playing || !big ? 1 : 0.94).animation(.spring(response: 0.5, dampingFraction: 0.8), value: m.playing)
-                    .offset(x: big ? (wide - cover) / 2 : 24 * k, y: big ? 0 : down + 24 * k).accessibilityLabel("Cover of \(m.track?.album ?? "this album")").help(big ? "Make the cover small" : "Make the cover large")
+                    .offset(x: big ? (wide - cover) / 2 : 24 * k, y: big ? 0 : down + 24 * k).accessibilityLabel("Cover of \(m.track?.album ?? "this album")").help(stage ? "" : big ? "Make the cover small" : "Make the cover large")
                     .animation(Island.calm ? nil : .spring(response: 0.46, dampingFraction: 0.86), value: side)
             }
         }.frame(width: wide, height: down + box.height * k, alignment: .topLeading)
@@ -181,12 +218,12 @@ struct SungColumn: View {
                     Button { m.seek(max(0, x.at - l.shift)) } label: {
                         Group { if on, !x.text.isEmpty { SungLine(l: x, next: l.lines.indices.contains(i + 1) ? l.lines[i + 1].at : nil) } else { Text(x.text.isEmpty ? "♪" : x.text) } }
                             .font(.system(size: size, weight: .bold)).lineSpacing(size * 0.06).multilineTextAlignment(middle ? .center : .leading).fixedSize(horizontal: false, vertical: true)
-                            .scaleEffect(on ? 1 : 0.95, anchor: middle ? .center : .leading).opacity(on ? 1 : i < (now ?? 0) ? 0.28 : max(0.24, 0.55 - far * 0.05)).frame(maxWidth: .infinity, alignment: middle ? .center : .leading).contentShape(Rectangle())
+                            .scaleEffect(on ? 1 : 0.95, anchor: middle ? .center : .leading).opacity(on ? 1 : i < (now ?? 0) ? (middle ? 0.5 : 0.28) : max(0.24, (middle ? 0.78 : 0.55) - far * (middle ? 0.1 : 0.05))).frame(maxWidth: .infinity, alignment: middle ? .center : .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).transition(.opacity)
                         // Each line leaves a moment after the one above it.
                         .animation(Island.calm ? .easeOut(duration: 0.2) : .spring(response: 0.6, dampingFraction: 0.88).delay(min(0.24, Double(max(0, i - (now ?? 0))) * 0.035)), value: now)
                 }
-            }.shadow(color: .black.opacity(0.3), radius: 8, y: 1).padding(.top, size * (middle ? 0.2 : 0.4)).frame(height: height, alignment: .top).clipped()
+            }.shadow(color: .black.opacity(middle ? 0.55 : 0.3), radius: middle ? 5 : 8, y: 1).padding(.top, size * (middle ? 0.2 : 0.4)).frame(height: height, alignment: .top).clipped()
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.05), .init(color: .black, location: 0.8), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
         }
     }
@@ -265,7 +302,7 @@ struct LockPlayer: View {
 /// Puts the song on the Lock Screen and takes it away again. With nothing playing, the Lock Screen is left as macOS draws it.
 final class LockCards {
     static let shared = LockCards()
-    private var panel: NSPanel?, scene = false, watch: AnyCancellable?
+    private var panel: NSPanel?, back: NSPanel?, scene = false, watch: AnyCancellable?
     var window: NSWindow? { panel }
     private var on: Bool { let l = Prefs.shared.lock; return Prefs.shared.lockScreen && l.on }
     /// Starts with a song that is playing, and stays while it is paused so it can be started again.
@@ -275,12 +312,13 @@ final class LockCards {
         watch = Media.shared.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in guard let self, self.wanted != self.scene else { return }; self.scene = self.wanted; self.make() }
     }
     private func make() {
-        guard let s = NSScreen.main else { return }; let old = panel, f = s.frame; panel = nil
+        guard let s = NSScreen.main else { return }; let old = [panel, back], f = s.frame; panel = nil; back = nil
         if scene {
             // One window for all of it, so the cover, the player and the words move together. Where it is empty, clicks go through.
+            if Prefs.shared.lock.mode != .cover { back = board(f, 1, LockBack(size: f.size)); back?.ignoresMouseEvents = true }
             let tall = f.height * LockPlan.reach; panel = board(NSRect(x: f.minX, y: f.maxY - tall, width: f.width, height: tall), 2, LockScene(size: f.size))
         }
-        old?.orderOut(nil); old?.close()
+        for o in old { o?.orderOut(nil); o?.close() }
     }
     private func board<V: View>(_ r: NSRect, _ above: Int, _ v: V) -> NSPanel? {
         let w = NotchPanel(contentRect: r, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -291,9 +329,9 @@ final class LockCards {
     }
     /// Fades away as the desktop comes back.
     func hide() {
-        watch = nil; let gone = panel; panel = nil; scene = false; guard let gone else { return }
-        gone.ignoresMouseEvents = true
-        NSAnimationContext.runAnimationGroup({ c in c.duration = 0.28; gone.animator().alphaValue = 0 }, completionHandler: { gone.orderOut(nil); gone.close() })
+        watch = nil; let gone = [panel, back].compactMap { $0 }; panel = nil; back = nil; scene = false; guard !gone.isEmpty else { return }
+        gone.forEach { $0.ignoresMouseEvents = true }
+        NSAnimationContext.runAnimationGroup({ c in c.duration = 0.28; gone.forEach { $0.animator().alphaValue = 0 } }, completionHandler: { gone.forEach { $0.orderOut(nil); $0.close() } })
     }
-    private func end() { watch = nil; panel?.orderOut(nil); panel?.close(); panel = nil }
+    private func end() { watch = nil; for o in [panel, back] { o?.orderOut(nil); o?.close() }; panel = nil; back = nil }
 }

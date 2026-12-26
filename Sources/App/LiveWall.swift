@@ -41,12 +41,40 @@ enum ClipShelf {
 
 /// A video filling whatever it is put in.
 final class FilmView: NSView {
-    private let film = AVPlayerLayer()
-    override init(frame f: NSRect) { super.init(frame: f); let l = CALayer(); l.masksToBounds = true; layer = l; wantsLayer = true; film.videoGravity = .resizeAspectFill; l.addSublayer(film) }
+    private let film = AVPlayerLayer(), open = CALayer(), held = CALayer()
+    /// The part of the view where the film moves. Nil is all of it.
+    private(set) var room: CGRect?; private var edges: [(CALayer, CGRect)] = []
+    override init(frame f: NSRect) { super.init(frame: f); let l = CALayer(); l.masksToBounds = true; layer = l; wantsLayer = true; film.videoGravity = .resizeAspectFill; open.masksToBounds = true; held.contentsGravity = .resizeAspectFill; held.masksToBounds = true; open.addSublayer(held); open.addSublayer(film); l.addSublayer(open) }
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ p: NSPoint) -> NSView? { nil }
     var player: AVPlayer? { get { film.player } set { if film.player !== newValue { film.player = newValue } } }
-    override func layout() { super.layout(); CATransaction.begin(); CATransaction.setDisableActions(true); film.frame = bounds; CATransaction.commit() }
+    /// The picture the film stopped at. It stays under the film, so the film itself can leave the memory and come back unseen.
+    func hold(_ i: CGImage?) { CATransaction.begin(); CATransaction.setDisableActions(true); held.contents = i; CATransaction.commit() }
+    override func layout() { super.layout(); CATransaction.begin(); CATransaction.setDisableActions(true); let r = room ?? bounds; open.bounds = r; open.frame = r; film.frame = bounds; held.frame = bounds; for (e, f) in edges { e.frame = f }; CATransaction.commit() }
+
+    /// Keeps the film still behind the Dock and the menu bar. macOS blurs what is behind them, and with a moving picture there it had to do that again sixty times a second, which cost more than the film itself.
+    /// The film's first picture stands there in its place, and fades into the moving part. It also lies under the film, so the window is solid from the start and macOS doesn't mix in the desktop picture below.
+    func calm(_ r: CGRect, _ still: CGImage?, scale: CGFloat) {
+        guard let i = still, bounds.contains(r), r.width > 300, r.height > 200 else { return }; room = r; layer?.contents = i; layer?.contentsGravity = .resizeAspectFill; edges.forEach { $0.0.removeFromSuperlayer() }; edges = []
+        for (f, from, to) in Self.edges(bounds, r) { guard let c = Self.edge(i, bounds.size, f, from, to, scale) else { continue }; let l = CALayer(); l.contents = c; layer?.addSublayer(l); edges.append((l, f)) }
+        needsLayout = true
+    }
+    static let fade: CGFloat = 44
+    /// Each strip outside the open part, with some of the open part to fade over, and where the fade begins and ends.
+    static func edges(_ b: CGRect, _ r: CGRect) -> [(CGRect, CGPoint, CGPoint)] {
+        var l: [(CGRect, CGPoint, CGPoint)] = []; let k = fade
+        if r.minY > b.minY { l.append((CGRect(x: b.minX, y: b.minY, width: b.width, height: r.minY - b.minY + k), CGPoint(x: 0, y: r.minY), CGPoint(x: 0, y: r.minY + k))) }
+        if r.maxY < b.maxY { l.append((CGRect(x: b.minX, y: r.maxY - k, width: b.width, height: b.maxY - r.maxY + k), CGPoint(x: 0, y: r.maxY), CGPoint(x: 0, y: r.maxY - k))) }
+        if r.minX > b.minX { l.append((CGRect(x: b.minX, y: b.minY, width: r.minX - b.minX + k, height: b.height), CGPoint(x: r.minX, y: 0), CGPoint(x: r.minX + k, y: 0))) }
+        if r.maxX < b.maxX { l.append((CGRect(x: r.maxX - k, y: b.minY, width: b.maxX - r.maxX + k, height: b.height), CGPoint(x: r.maxX, y: 0), CGPoint(x: r.maxX - k, y: 0))) }
+        return l
+    }
+    /// One strip of the still, placed just as the film is, solid at the edge and clear where the film takes over.
+    static func edge(_ i: CGImage, _ s: CGSize, _ f: CGRect, _ from: CGPoint, _ to: CGPoint, _ scale: CGFloat) -> CGImage? {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!; guard let c = CGContext(data: nil, width: Int(f.width * scale), height: Int(f.height * scale), bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let g = CGGradient(colorsSpace: space, colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)] as CFArray, locations: [0, 1]) else { return nil }
+        let k = max(s.width / CGFloat(i.width), s.height / CGFloat(i.height)), w = CGFloat(i.width) * k, h = CGFloat(i.height) * k; c.scaleBy(x: scale, y: scale); c.translateBy(x: -f.minX, y: -f.minY); c.interpolationQuality = .high
+        c.draw(i, in: CGRect(x: (s.width - w) / 2, y: (s.height - h) / 2, width: w, height: h)); c.setBlendMode(.destinationIn); c.drawLinearGradient(g, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]); return c.makeImage()
+    }
 }
 private struct FilmStage: NSViewRepresentable { let player: AVPlayer?; func makeNSView(context: Context) -> FilmView { FilmView() }; func updateNSView(_ v: FilmView, context: Context) { v.player = player }; static func dismantleNSView(_ v: FilmView, coordinator: ()) { v.player = nil } }
 
@@ -63,10 +91,14 @@ final class LiveWall: NSObject, ObservableObject, URLSessionDownloadDelegate {
     @Published private(set) var near: String?
     private(set) var taste: AVPlayer?
     private var tasteEnd: Any?, tasteSoon: DispatchWorkItem?, veils: [NSWindow] = []
-    private var player: AVQueuePlayer?, looper: AVPlayerLooper?, playing = "", back: [NSWindow] = [], away: Set<String> = [], started = false, task: URLSessionDownloadTask?, turn = 0
+    private var player: AVQueuePlayer?, looper: AVPlayerLooper?, playing = "", back: [NSWindow] = [], started = false, task: URLSessionDownloadTask?, turn = 0
+    /// Why it rests right now.
+    private(set) var away: Set<String> = []
+    /// Where the film stopped when it was put away, and what will put it away.
+    private var parked: CMTime?, parking: DispatchWorkItem?
     lazy var web: URLSession = { let c = URLSessionConfiguration.ephemeral; c.urlCache = nil; c.httpCookieStorage = nil; c.httpAdditionalHeaders = ["User-Agent": "Onset"]; c.timeoutIntervalForRequest = 40; return URLSession(configuration: c, delegate: self, delegateQueue: .main) }()
     /// A check never touches the real folder or the desktop.
-    static let folder: URL = KeyTap.quiet || Bundle.main.bundleIdentifier != "app.cove.Cove" ? FileManager.default.temporaryDirectory.appendingPathComponent("onset-live-\(getpid())", isDirectory: true) : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Onset/Live wallpaper", isDirectory: true)
+    static let folder: URL = Bundle.main.bundleIdentifier != "app.cove.Cove" && ProcessInfo.processInfo.environment["ONSET_FILMS"] != nil ? URL(fileURLWithPath: ProcessInfo.processInfo.environment["ONSET_FILMS"]!, isDirectory: true) : KeyTap.quiet || Bundle.main.bundleIdentifier != "app.cove.Cove" ? FileManager.default.temporaryDirectory.appendingPathComponent("onset-live-\(getpid())", isDirectory: true) : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Onset/Live wallpaper", isDirectory: true)
     private static var bench: URL { folder.appendingPathComponent("Arriving", isDirectory: true) }
     static func film(_ id: String) -> URL { folder.appendingPathComponent(id + ".mov") }
     static func still(_ id: String) -> URL { folder.appendingPathComponent(id + ".jpg") }
@@ -88,16 +120,30 @@ final class LiveWall: NSObject, ObservableObject, URLSessionDownloadDelegate {
         w.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.paint() }
         for n in [NSWindow.didChangeOcclusionStateNotification, .NSProcessInfoPowerStateDidChange] { c.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.pace() } }
         let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in if self?.player != nil { self?.pace() } }; t.tolerance = 15; RunLoop.main.add(t, forMode: .common)
-        build(); look()
+        build(); look(); slow()
     }
-    func changed(from o: WallPrefs) { if o.id != p.id { build(); if p.id.isEmpty || !p.still { putBack() } else { paint() } } else if o.still != p.still { p.still ? paint() : putBack() }; if o.saves != p.saves { pace() }; if o.folder != p.folder { look() } }
+    func changed(from o: WallPrefs) { Sight.shared.changed(); if o.id != p.id { build(); if p.id.isEmpty || !p.still { putBack() } else { paint() } } else if o.still != p.still { p.still ? paint() : putBack() }; if o.saves != p.saves { pace() }; if o.folder != p.folder { look() } }
+
+    /// A film an older version saved at 60 pictures a second is made again once, at 30, while the old one keeps playing.
+    private func slow() {
+        let id = p.id; guard Self.has(id) else { return }
+        Task.detached(priority: .utility) {
+            guard let t = try? await AVURLAsset(url: Self.film(id)).loadTracks(withMediaType: .video).first, let f = try? await t.load(.nominalFrameRate), f > 31 else { return }
+            let d = Self.bench.appendingPathComponent(UUID().uuidString, isDirectory: true), to = d.appendingPathComponent("a.mov"); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            let ok = await FilmLoop.make(Self.film(id), from: nil, to: nil, to)
+            await MainActor.run {
+                defer { try? FileManager.default.removeItem(at: d) }; guard ok, self.p.id == id, self.veils.isEmpty, (try? FileManager.default.replaceItemAt(Self.film(id), withItemAt: to)) != nil else { return }
+                self.parking?.cancel(); self.parking = nil; self.parked = nil; self.playing = ""; self.build()
+            }
+        }
+    }
 
     // MARK: On the desktop
 
     private func load() {
         guard Self.has(p.id) else { player?.pause(); looper?.disableLooping(); looper = nil; player = nil; playing = ""; return }
-        guard playing != p.id else { return }; looper?.disableLooping(); player?.pause()
-        let q = AVQueuePlayer(); q.isMuted = true; q.volume = 0; q.preventsDisplaySleepDuringVideoPlayback = false; q.allowsExternalPlayback = false; looper = AVPlayerLooper(player: q, templateItem: AVPlayerItem(url: Self.film(p.id))); player = q; playing = p.id
+        guard playing != p.id || player == nil else { return }; if playing != p.id { parked = nil }; looper?.disableLooping(); player?.pause()
+        let q = AVQueuePlayer(); q.isMuted = true; q.volume = 0; q.preventsDisplaySleepDuringVideoPlayback = false; q.allowsExternalPlayback = false; looper = AVPlayerLooper(player: q, templateItem: AVPlayerItem(url: Self.film(p.id))); player = q; playing = p.id; if let t = parked { q.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero); parked = nil }
     }
     static func window(_ r: NSRect, _ player: AVPlayer?) -> NSWindow {
         let w = NSWindow(contentRect: r, styleMask: .borderless, backing: .buffered, defer: false), v = FilmView(frame: NSRect(origin: .zero, size: r.size)); w.isReleasedWhenClosed = false; w.isOpaque = false; w.backgroundColor = .clear; w.hasShadow = false; w.ignoresMouseEvents = true; w.animationBehavior = .none; w.isExcludedFromWindowsMenu = true
@@ -106,15 +152,38 @@ final class LiveWall: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
     private func build() {
         guard started || KeyTap.quiet else { return }; load(); let old = back; back = []
-        if let q = player, !KeyTap.quiet { back = NSScreen.screens.map { Self.window($0.frame, q) }; back.forEach { $0.orderFrontRegardless() } }
+        if let q = player, !KeyTap.quiet { let i = NSImage(contentsOf: Self.still(p.id))?.cgImage(forProposedRect: nil, context: nil, hints: nil); back = NSScreen.screens.map { s in let w = Self.window(s.frame, q); if let v = w.contentView as? FilmView { v.calm(Self.room(s), i, scale: s.backingScaleFactor); if v.room != nil { w.isOpaque = true; w.backgroundColor = .black } }; return w }; back.forEach { $0.orderFrontRegardless() } }
         old.forEach { $0.orderOut(nil); ($0.contentView as? FilmView)?.player = nil; $0.contentView = nil }; pace()
+    }
+    /// The part of a display between the Dock and the menu bar. A bar that hides itself takes nothing.
+    static func room(_ s: NSScreen) -> CGRect { room(s.frame, s.visibleFrame) }
+    static func room(_ f: CGRect, _ v: CGRect) -> CGRect {
+        func some(_ x: CGFloat) -> CGFloat { x > 12 ? x : 0 }; let l = some(v.minX - f.minX), r = some(f.maxX - v.maxX), b = some(v.minY - f.minY), t = some(f.maxY - v.maxY)
+        return CGRect(x: l, y: b, width: f.width - l - r, height: f.height - b - t)
     }
     /// It plays only while someone can see it.
     static func plays(seen: Bool, away: Bool, low: Bool, battery: Bool, saves: Bool) -> Bool { seen && !away && !low && !(battery && saves) }
+    func rest(_ v: Bool, _ why: String = "game") { if v { away.insert(why) } else { away.remove(why) }; pace() }
     private func pace() {
-        guard let q = player else { return }; let b = Battery.shared
-        let go = Self.plays(seen: KeyTap.quiet || !veils.isEmpty || back.contains { $0.occlusionState.contains(.visible) }, away: !away.isEmpty, low: ProcessInfo.processInfo.isLowPowerModeEnabled, battery: b.present && !b.plugged, saves: p.saves)
-        if go { if q.rate == 0 { q.play() } } else if q.rate != 0 { q.pause() }
+        guard player != nil || parked != nil else { return }; let b = Battery.shared
+        let go = Self.plays(seen: KeyTap.quiet || !veils.isEmpty || back.contains { $0.occlusionState.contains(.visible) }, away: !away.subtracting(veils.isEmpty ? [] : ["covered"]).isEmpty, low: ProcessInfo.processInfo.isLowPowerModeEnabled, battery: b.present && !b.plugged, saves: p.saves)
+        if go {
+            parking?.cancel(); parking = nil; if player == nil { load(); back.forEach { ($0.contentView as? FilmView)?.player = player } }
+            if let q = player, q.rate != 1 { q.play() }
+        } else if let q = player {
+            if q.rate != 0 { q.pause() }
+            if parking == nil, !KeyTap.quiet { let w = DispatchWorkItem { [weak self] in self?.park() }; parking = w; DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: w) }
+        }
+    }
+    /// Puts a film nobody has watched for a while away, with the program that decodes it, and leaves the picture it stopped at.
+    private func park() {
+        guard let q = player, q.rate == 0, veils.isEmpty, let a = q.currentItem?.asset else { parking = nil; return }
+        let t = q.currentTime(), g = AVAssetImageGenerator(asset: a); g.appliesPreferredTrackTransform = true; g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 30)
+        g.generateCGImageAsynchronously(for: t) { [weak self] i, _, _ in DispatchQueue.main.async {
+            guard let self, self.parking != nil, self.player === q, q.rate == 0, self.veils.isEmpty, let i else { self?.parking = nil; return }
+            self.parking = nil; self.back.forEach { let v = $0.contentView as? FilmView; v?.hold(i); v?.player = nil }
+            self.looper?.disableLooping(); self.looper = nil; q.removeAllItems(); self.player = nil; self.parked = t
+        } }
     }
 
     // MARK: On the Lock Screen
@@ -135,7 +204,8 @@ final class LiveWall: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
     static func open(_ s: CGSize) -> [CGRect] { let k = LockPlan.scale(s.height), top = s.height * LockPlan.reach; return [CGRect(x: s.width / 2 - 330 * k, y: top - 30 * k, width: 660 * k, height: (s.height - top) * 2 + 60 * k), CGRect(x: s.width - 330 * k, y: -50 * k, width: 480 * k, height: 130 * k)] }
     private func lock() {
-        away.insert("lock"); if p.lock, p.still, let q = player, veils.isEmpty {
+        away.insert("lock"); if p.lock, p.still, parked != nil { load(); back.forEach { ($0.contentView as? FilmView)?.player = player } }
+        if p.lock, p.still, let q = player, veils.isEmpty {
             let l = NSScreen.screens.map { Self.veil($0.frame, q) }; l.forEach { $0.orderFrontRegardless() }
             if l.allSatisfy({ onset_raise_above_lock(Int32($0.windowNumber)) }) { veils = l; away.remove("lock") } else { l.forEach(Self.shut) }
         }; pace()
@@ -266,15 +336,30 @@ final class LiveWall: NSObject, ObservableObject, URLSessionDownloadDelegate {
 /// Cuts a quiet stretch out of a video and blends its end into its start, so it runs on without a jump. No sound.
 enum FilmLoop {
     static let fade = 1.4
+    /// At most 30 pictures a second. Each one makes macOS draw the display again, so a film at 60 costs the graphics chip far more. Exactly 30 lands evenly on every display.
+    static func pace(_ fps: Float) -> Float { fps > 31 ? 30 : max(24, fps) }
+    /// A quick film doesn't lose every second picture. Each new one holds that moment and the one a sixtieth of a second later, the way a film camera's open shutter does, so movement flows instead of stepping. It is done once, while the film is saved.
+    static let shutter = CMTime(value: 100, timescale: 6000)
     static func make(_ from: URL, from a: Double?, to b: Double?, _ to: URL) async -> Bool {
         let v = AVURLAsset(url: from, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]); guard let t = try? await v.loadTracks(withMediaType: .video).first, let d = try? await v.load(.duration).seconds, let turned = try? await t.load(.preferredTransform), let s0 = try? await t.load(.naturalSize), let fps = try? await t.load(.nominalFrameRate), d > 1 else { return false }
-        let whole = a == nil && b == nil && d <= 75, loops = whole ? await closes(v, d, fps) : false, a = max(0, a ?? 0), b = loops ? d : min(d - 0.05, b ?? min(d, 60)); guard b - a > 1 else { return false }; let f = loops ? 0 : min(fade, (b - a) / 4), long = b - a - f; func at(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 6000) }
+        let whole = a == nil && b == nil && d <= 75, loops = whole ? await closes(v, d, fps) : false, a = max(0, a ?? 0), b = loops ? d : min(d - 0.05, b ?? min(d, 60)); guard b - a > 1 else { return false }; let f = loops ? 0 : min(fade, (b - a) / 4), quick = fps > 31, long = quick ? ((b - a - f) * 30).rounded(.down) / 30 : b - a - f; func at(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 6000) }
         let c = AVMutableComposition(); guard let one = c.addMutableTrack(withMediaType: .video, preferredTrackID: 1), let two = c.addMutableTrack(withMediaType: .video, preferredTrackID: 2) else { return false }
         do { try one.insertTimeRange(CMTimeRange(start: at(a + f), end: at(b)), of: t, at: .zero); if f > 0 { try two.insertTimeRange(CMTimeRange(start: at(a), end: at(a + f)), of: t, at: at(long - f)) } } catch { return false }
+        // The same two again, a moment later. A film that already loops borrows that last moment from its start.
+        var late: [AVMutableCompositionTrack] = []; if quick, let x = c.addMutableTrack(withMediaType: .video, preferredTrackID: 3), let y = c.addMutableTrack(withMediaType: .video, preferredTrackID: 4) {
+            do { let end = min(at(b) + shutter, at(d)), from = at(a + f) + shutter; try x.insertTimeRange(CMTimeRange(start: from, end: end), of: t, at: .zero); if end - from < at(long) { try x.insertTimeRange(CMTimeRange(start: loops ? .zero : end - shutter, duration: shutter), of: t, at: end - from) }; if f > 0 { try y.insertTimeRange(CMTimeRange(start: at(a) + shutter, end: at(a + f) + shutter), of: t, at: at(long - f)) }; late = [x, y] } catch { return false }
+        }
         let box = CGRect(origin: .zero, size: s0).applying(turned), size = CGSize(width: abs(box.width), height: abs(box.height)), k = min(1, 2560 / size.width), out = CGSize(width: (size.width * k / 2).rounded() * 2, height: (size.height * k / 2).rounded() * 2), place = turned.concatenating(CGAffineTransform(translationX: -box.minX, y: -box.minY)).concatenating(CGAffineTransform(scaleX: k, y: k))
-        let plan = AVMutableVideoComposition(); plan.renderSize = out; plan.frameDuration = CMTime(value: 100, timescale: CMTimeScale((min(60, max(24, fps)) * 100).rounded()))
+        let plan = AVMutableVideoComposition(); plan.renderSize = out; plan.frameDuration = CMTime(value: 100, timescale: CMTimeScale((pace(fps) * 100).rounded()))
         let first = AVMutableVideoCompositionLayerInstruction(assetTrack: one), second = AVMutableVideoCompositionLayerInstruction(assetTrack: two); first.setTransform(place, at: .zero); second.setTransform(place, at: .zero); if f > 0 { first.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0, timeRange: CMTimeRange(start: at(long - f), end: at(long))) }
-        let i = AVMutableVideoCompositionInstruction(); i.timeRange = CMTimeRange(start: .zero, duration: at(long)); i.layerInstructions = f > 0 ? [first, second] : [first]; plan.instructions = [i]
+        let i = AVMutableVideoCompositionInstruction(); i.timeRange = CMTimeRange(start: .zero, duration: at(long)); i.layerInstructions = f > 0 ? [first, second] : [first]
+        if late.count == 2 {
+            let x = AVMutableVideoCompositionLayerInstruction(assetTrack: late[0]), y = AVMutableVideoCompositionLayerInstruction(assetTrack: late[1]), m = AVMutableVideoCompositionLayerInstruction(assetTrack: one); [x, y, m].forEach { $0.setTransform(place, at: .zero) }
+            // Half of each pair, with the end fading into the start: the shares of the four pictures always add up to one.
+            x.setOpacity(0.5, at: .zero); y.setOpacity(0.5, at: .zero); if f > 0 { let n = 12; for k in 0..<n { func share(_ q: Int) -> Float { let v = 1 - Float(q) / Float(n); return v / (2 - v) }; let r = CMTimeRange(start: at(long - f + f * Double(k) / Double(n)), end: at(long - f + f * Double(k + 1) / Double(n))); m.setOpacityRamp(fromStartOpacity: share(k), toEndOpacity: share(k + 1), timeRange: r); x.setOpacityRamp(fromStartOpacity: (1 - Float(k) / Float(n)) / 2, toEndOpacity: (1 - Float(k + 1) / Float(n)) / 2, timeRange: r) } }
+            i.layerInstructions = f > 0 ? [x, m, y, second] : [x, m]
+        }
+        plan.instructions = [i]
         for preset in [AVAssetExportPresetHEVCHighestQuality, AVAssetExportPresetHighestQuality] {
             guard let e = AVAssetExportSession(asset: c, presetName: preset) else { continue }; try? FileManager.default.removeItem(at: to); e.outputURL = to; e.outputFileType = .mov; e.videoComposition = plan; e.timeRange = CMTimeRange(start: .zero, duration: at(long)); e.fileLengthLimit = Int64(long * 2_200_000); e.shouldOptimizeForNetworkUse = false
             await e.export(); if e.status == .completed { return true }

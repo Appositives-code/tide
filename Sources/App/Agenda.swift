@@ -44,12 +44,27 @@ struct EventRow: View {
 struct LockPrefs: Codable, Equatable {
     /// The song on the Lock Screen: the time, the cover, the player and the words. Nothing else goes there.
     var on = true, face = ClockFace.wide, words = true
-    /// The cover itself behind everything, and its subject in front of the clock.
-    var fill = false, depth = true
+    /// How the song stands there.
+    var mode = LockMode.cover
+    /// A person or thing on the cover stands in front of the clock, when the cover is the background.
+    var depth = true
     /// What the player is made of, and whether the cover is large above it.
     var glass = CardGlass.clear, big = true
-    /// The words between the cover and the player, not beside them.
-    var under = false
+    static func saved(_ d: UserDefaults) -> LockPrefs {
+        var l = Saved.read("lock", LockPrefs(), d)
+        // Before 3.0.7 the cover as the background was a switch of its own.
+        if let j = d.data(forKey: "lock"), let o = try? JSONSerialization.jsonObject(with: j) as? [String: Any], o["mode"] == nil, o["fill"] as? Bool == true { l.mode = .photo }
+        return l
+    }
+}
+/// The three ways a song can stand on the Lock Screen.
+enum LockMode: String, Codable, CaseIterable, Identifiable {
+    /// The cover with the words under it, on your wallpaper. A dark screen with a large cover at the left and the words at the right. The first, with the cover as the wallpaper.
+    case cover, stage, photo
+    var id: String { rawValue }
+    var title: String { ["cover": "Cover", "stage": "Dark stage", "photo": "Album photo"][rawValue]! }
+    var note: String { ["cover": "Lyrics under the cover", "stage": "Big cover left, lyrics right", "photo": "The cover fills the screen"][rawValue]! }
+    init(from d: Decoder) throws { self = LockMode(rawValue: try d.singleValueContainer().decode(String.self)) ?? .cover }
 }
 /// Clear glass with wide edges that bend what is behind them, the same with a light blur, or a deep blur with a thin rim.
 enum CardGlass: String, Codable, CaseIterable, Identifiable {

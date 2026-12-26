@@ -5,12 +5,14 @@ import SwiftUI
 /// Answers as an AI would, so nothing goes online in a check.
 private final class PretendServer: URLProtocol {
     static var answers: [(Int, [String: Any])] = [], heard: [(URLRequest, [String: Any])] = [], listed = false
+    /// Sent as it is, for answers that come in pieces.
+    static var raw: Data?
     override class func canInit(with r: URLRequest) -> Bool { true }
     override class func canonicalRequest(for r: URLRequest) -> URLRequest { r }
     override func startLoading() {
         var d = Data(); if let s = request.httpBodyStream { s.open(); var b = [UInt8](repeating: 0, count: 65536); while true { let n = s.read(&b, maxLength: b.count); if n <= 0 { break }; d.append(b, count: n) }; s.close() }
         Self.heard.append((request, (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:])); let (c, o) = Self.answers.isEmpty ? (500, [:]) : Self.answers.removeFirst()
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: c, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed); client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: Self.listed ? [o] as Any : o)); client?.urlProtocolDidFinishLoading(self)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: c, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed); client?.urlProtocol(self, didLoad: Self.raw ?? (try! JSONSerialization.data(withJSONObject: Self.listed ? [o] as Any : o))); client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
 }
@@ -24,16 +26,31 @@ private final class FilmServer: URLProtocol {
 }
 extension SelfTest {
     /// A bright bar that crosses a dark picture, so it is easy to see whether it moves.
-    static func bar(_ u: URL, seconds: Int) -> Bool {
+    static func bar(_ u: URL, seconds: Int, fps: Int = 25, step: Int = 6) -> Bool {
         guard let w = try? AVAssetWriter(outputURL: u, fileType: .mp4) else { return false }; let i = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 640, AVVideoHeightKey: 400]), a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 640, kCVPixelBufferHeightKey as String: 400]); w.add(i); w.startWriting(); w.startSession(atSourceTime: .zero)
-        for n in 0..<(seconds * 25) { while !i.isReadyForMoreMediaData { usleep(1000) }; var b: CVPixelBuffer?; guard let pool = a.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &b) == kCVReturnSuccess, let b else { return false }; CVPixelBufferLockBaseAddress(b, []); let p = CVPixelBufferGetBaseAddress(b)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(b), at = (n * 6) % 600
-            for y in 0..<400 { for x in 0..<640 { let v: UInt8 = x >= at && x < at + 40 ? 250 : 20; p[y * row + x * 4] = v; p[y * row + x * 4 + 1] = v; p[y * row + x * 4 + 2] = v; p[y * row + x * 4 + 3] = 255 } }; CVPixelBufferUnlockBaseAddress(b, []); a.append(b, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 25)) }
+        for n in 0..<(seconds * fps) { while !i.isReadyForMoreMediaData { usleep(1000) }; var b: CVPixelBuffer?; guard let pool = a.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &b) == kCVReturnSuccess, let b else { return false }; CVPixelBufferLockBaseAddress(b, []); let p = CVPixelBufferGetBaseAddress(b)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(b), at = (n * step) % 600
+            for y in 0..<400 { for x in 0..<640 { let v: UInt8 = x >= at && x < at + 40 ? 250 : 20; p[y * row + x * 4] = v; p[y * row + x * 4 + 1] = v; p[y * row + x * 4 + 2] = v; p[y * row + x * 4 + 3] = 255 } }; CVPixelBufferUnlockBaseAddress(b, []); a.append(b, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps))) }
         i.markAsFinished(); var done = false; w.finishWriting { done = true }; while !done { usleep(5000) }; return w.status == .completed
+    }
+    /// Where the bar is in each picture of a film, when that picture shows, and how many points are half lit.
+    static func rows(_ u: URL) -> [(at: Double, x: Double, soft: Int)] {
+        let v = AVURLAsset(url: u); guard let t = v.tracks(withMediaType: .video).first, let r = try? AVAssetReader(asset: v) else { return [] }; let o = AVAssetReaderTrackOutput(track: t, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]); r.add(o); r.startReading(); var l: [(at: Double, x: Double, soft: Int)] = []
+        while let b = o.copyNextSampleBuffer() { guard let i = CMSampleBufferGetImageBuffer(b) else { continue }; CVPixelBufferLockBaseAddress(i, .readOnly); let p = CVPixelBufferGetBaseAddress(i)!.assumingMemoryBound(to: UInt8.self) + CVPixelBufferGetBytesPerRow(i) * (CVPixelBufferGetHeight(i) / 2); var sum = 0.0, all = 0.0, soft = 0
+            for x in 0..<CVPixelBufferGetWidth(i) { let g = Double(p[x * 4 + 1]) - 40; if g > 0 { sum += g * Double(x); all += g }; if (90...190).contains(p[x * 4 + 1]) { soft += 1 } }; CVPixelBufferUnlockBaseAddress(i, .readOnly); l.append((CMSampleBufferGetPresentationTimeStamp(b).seconds, all > 0 ? sum / all : 0, soft)) }
+        return l
     }
     static func films() {
         func pump(_ s: Double) { Snapshots.pump(s) }; func until(_ s: Double = 15, _ f: () -> Bool) { let e = Date().addingTimeInterval(s); while !f(), Date() < e { pump(0.03) } }
         let w = LiveWall.shared, t = Tools.shared, f = FileManager.default, had = t.wall; try? f.createDirectory(at: LiveWall.folder, withIntermediateDirectories: true); defer { t.wall = had; w.remove(); try? f.removeItem(at: LiveWall.folder) }
         let u = LiveWall.folder.appendingPathComponent("source.mp4"); check("a sample video is made", bar(u, seconds: 5))
+        // One at 60 pictures a second becomes 30, every step the same length, and each picture holds two moments.
+        let quick = LiveWall.folder.appendingPathComponent("quick.mp4"), calm = LiveWall.folder.appendingPathComponent("calm.mov"); var made: Bool?
+        if bar(quick, seconds: 4, fps: 60, step: 8) { Task.detached { let ok = await FilmLoop.make(quick, from: 0.5, to: 3.5, calm); await MainActor.run { made = ok } }; until(30) { made != nil } }
+        if made == true { let r = Self.rows(calm), gaps = zip(r.dropFirst(), r).map { $0.at - $1.at }, moves = zip(r.dropFirst(), r).map { $0.x - $1.x }.dropLast(24).filter { $0 > 0 }
+            check("a film at 60 is saved at an even 30", r.count > 50 && gaps.allSatisfy { abs($0 - 1.0 / 30) < 0.0005 }, "\(r.count) pictures, \(gaps.min() ?? 0) to \(gaps.max() ?? 0) s apart")
+            check("everything in it moves the same distance in each picture", moves.count > 30 && moves.allSatisfy { abs($0 - 16) < 1.2 }, String(format: "%d steps, %.1f to %.1f points", moves.count, moves.min() ?? 0, moves.max() ?? 0))
+            check("each picture blends two moments, so it flows", r.dropLast(24).filter { $0.soft >= 8 }.count > r.count / 2, "\(r.map(\.soft).prefix(12))") } else { check("a film at 60 is saved at an even 30", false, "not made") }
+        [quick, calm].forEach { try? f.removeItem(at: $0) }
         let c = URLSessionConfiguration.ephemeral; c.protocolClasses = [FilmServer.self]; w.web = URLSession(configuration: c, delegate: w, delegateQueue: .main); FilmServer.film = (try? Data(contentsOf: u)) ?? Data()
         let one = Clip(id: "sample", title: "Sample", group: "Test", url: "https://www.nps.gov/a.mp4", mb: 1); func dur(_ id: String) -> Double { AVURLAsset(url: LiveWall.film(id)).duration.seconds }
         w.choose(one); let began = w.coming?.id == "sample"; until { t.wall.id == "sample" || w.problem != nil }
@@ -67,6 +84,31 @@ extension SelfTest {
         check("every wallpaper in the gallery is complete", ClipShelf.all.allSatisfy { c in URL(string: c.url).map(ClipShelf.safe) == true && ClipShelf.picture(c) != nil && !c.title.isEmpty && !c.by.isEmpty && !c.licence.isEmpty } && Set(ClipShelf.all.map(\.id)).count == ClipShelf.all.count, "\(ClipShelf.all.count)")
     }
     /// The assistant, the falling effects and the window's background.
+    /// The real download and the real model, when their places are given: ONSET_CLIPS holds recordings named after what is said, ONSET_EARS the model.
+    /// Resting while nothing that moves can be seen, and keeping still behind the Dock and the menu bar.
+    static func sight() {
+        let d = CGRect(x: 0, y: 0, width: 1792, height: 1120), room = LiveWall.room(d, CGRect(x: 0, y: 78, width: 1792, height: 1012))
+        let half = Sight.bare(d, [CGRect(x: 0, y: 0, width: 896, height: 1120)]), away = Sight.bare(d, [CGRect(x: 1792, y: 0, width: 1792, height: 1120)])
+        check("it knows how much of the desktop shows", Sight.bare(d, []) == 1 && Sight.bare(d, [d]) == 0 && abs(half - 0.5) < 0.03 && away == 1)
+        let slit = Sight.bare(d, [CGRect(x: 0, y: 0, width: 1700, height: 1120)])
+        check("a film never runs above 30 pictures a second", FilmLoop.pace(60) == 30 && FilmLoop.pace(50) == 30 && FilmLoop.pace(120) == 30 && FilmLoop.pace(30) == 30 && FilmLoop.pace(24) == 24 && FilmLoop.pace(12) == 24)
+        check("it plays while any of it can be seen", !Sight.hides(was: false, slit) && !Sight.hides(was: true, slit) && Sight.hides(was: false, 0), "\(slit)")
+        func window(_ layer: Int, _ alpha: Double) -> [String: Any] { [kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha, kCGWindowBounds as String: d.dictionaryRepresentation] }
+        check("only ordinary windows count, not the sheet macOS lays over the desktop", Sight.solid([window(0, 1)]) == [d] && Sight.solid([window(18, 1), window(20, 1), window(0, 0.3), window(3, 1)]).isEmpty)
+        do { var game = window(25, 1); game[kCGWindowOwnerPID as String] = pid_t(77); var sheet = window(20, 1); sheet[kCGWindowOwnerPID as String] = pid_t(5)
+            check("a game that fills the screen covers the wallpaper", Sight.solid([game, sheet], front: 77) == [d] && Sight.solid([game, sheet], front: 5) == [d] && Sight.solid([game], front: 9).isEmpty && Sight.solid([game]).isEmpty) }
+        check("it doesn't flicker at the border", !Sight.hides(was: false, 0.01) && Sight.hides(was: true, 0.01))
+        let side = LiveWall.room(d, CGRect(x: 90, y: 0, width: 1702, height: 1090)), none = LiveWall.room(d, CGRect(x: 0, y: 4, width: 1792, height: 1116))
+        check("the film stays clear of the Dock and the menu bar", room == CGRect(x: 0, y: 78, width: 1792, height: 1012) && side == CGRect(x: 90, y: 0, width: 1702, height: 1090) && none == d)
+        let k = CGContext(data: nil, width: 64, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        k.setFillColor(.white); k.fill(CGRect(x: 0, y: 0, width: 64, height: 40)); let still = k.makeImage()!, e = FilmView.edges(d, room)
+        var c: NSBitmapImageRep?; if let f = e.first, let i = FilmView.edge(still, d.size, f.0, f.1, f.2, 1) { c = NSBitmapImageRep(cgImage: i) }
+        func a(_ up: Int) -> CGFloat { guard let c else { return -1 }; return c.colorAt(x: 500, y: c.pixelsHigh - 1 - up)?.alphaComponent ?? -1 }
+        let low = a(2), edge = a(76), mid = a(100), top = a(121)
+        check("the still edge is solid behind the Dock and fades into the film", e.count == 2 && low > 0.98 && edge > 0.95 && abs(mid - 0.5) < 0.1 && top < 0.06, "\(e.count) \(low) \(edge) \(mid) \(top)")
+        let v = FilmView(frame: d); v.calm(room, still, scale: 1); v.layoutSubtreeIfNeeded()
+        check("only the open part of the film moves", v.room == room && v.layer?.sublayers?.first?.frame == room && v.layer?.sublayers?.count == 3 && v.layer?.contents != nil)
+    }
     static func mind() {
         func pump(_ s: Double) { Snapshots.pump(s) }
         func same(_ a: Any?, _ b: Any?) -> Bool { (a as? NSObject) == (b as? NSObject) }
@@ -76,10 +118,13 @@ extension SelfTest {
         func connect(_ m: Maker, _ k: String?) -> String? { var end: String??; Task { @MainActor in do { try await a.connect(m, key: k); end = .some(nil) } catch { end = .some((error as? Wire.Trouble)?.said ?? "\(error)") } }; until { end != nil }; return end ?? "never ended" }
 
         // Connecting
-        PretendServer.answers = [(401, ["error": ["message": "invalid x-api-key"]])]; let no = connect(.claude, "wrong"); check("a wrong key is turned away in plain words, and nothing is kept", no == "Claude didn't accept that key." && !(t.mind.maker == .claude), no ?? "accepted")
-        check("something that isn't a key is never sent", { let n = PretendServer.heard.count; return connect(.claude, "two words") != nil && PretendServer.heard.count == n }())
-        PretendServer.answers = [(200, ["data": [["id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"], ["id": "claude-opus-5-6", "display_name": "Claude Opus 5.6"]]])]; let ok = connect(.claude, " sample "), h = PretendServer.heard.last!.0
-        check("connecting shows the models to choose from", ok == nil && t.mind.ready && t.mind.model == "claude-opus-5-6" && t.mind.models.count == 2 && t.has(.assistant) && h.url?.absoluteString == "https://api.anthropic.com/v1/models?limit=100" && h.value(forHTTPHeaderField: "x-api-key") == "sample" && h.value(forHTTPHeaderField: "anthropic-version") == "2026-10-21", ok ?? "")
+        let google: [String: Any] = ["data": ["gemini-3.8-flash", "gemini-3.8-flash-tts", "gemini-helium", "gemini-3-pro-image", "gemini-embedding-2", "gemini-4-live", "gemini-transcribe-1", "gemini-4-carbon", "veo-4"].map { ["id": "models/" + $0] }]
+        t.mind = MindPrefs(); PretendServer.answers = [(400, ["error": ["code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"]])]; let no = connect(.gemini, "wrong"); check("a wrong key is turned away in plain words, and nothing is kept", no == "Gemini didn't accept that key." && t.mind.maker == .none, no ?? "accepted")
+        check("something that isn't a key is never sent", { let n = PretendServer.heard.count; return connect(.gemini, "two words") != nil && PretendServer.heard.count == n }())
+        PretendServer.answers = [(200, google)]; let ok = connect(.gemini, " sample "), h = PretendServer.heard.last!.0
+        check("Gemini offers only models that can do this, and starts with one that has a free tier", ok == nil && t.mind.ready && t.has(.assistant) && Set(t.mind.models.map(\.id)) == ["gemini-3.8-flash", "gemini-helium", "gemini-4-carbon"] && t.mind.model == "gemini-helium" && t.mind.name == "Gemini Helium" && h.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/openai/models" && h.value(forHTTPHeaderField: "Authorization") == "Bearer sample", "\(t.mind.models.map(\.id)) \(ok ?? "")")
+        check("only Gemini and Ollama can be connected, and neither is on this Mac", Maker.real == [.gemini, .ollama] && Maker.real.allSatisfy { $0.base.hasPrefix("https://") && $0.page?.scheme == "https" })
+        check("an AI that is gone counts as not connected", ["claude", "openai", "ollama"].allSatisfy { !Saved.merge(Data("{\"maker\":\"\($0)\",\"model\":\"x\",\"models\":[]}".utf8), MindPrefs()).ready })
         check("the key never ends up in the settings", !String(decoding: t.file(), as: UTF8.self).contains("sample") && !String(decoding: (try? JSONEncoder().encode(t.mind)) ?? Data(), as: UTF8.self).contains("sample"))
 
         // A whole request, with a step and an answer
@@ -87,44 +132,90 @@ extension SelfTest {
         a.skills = { [Skill(id: "open_app", what: "Open", parts: [.init(name: "name", kind: .text, what: "Name")], doing: { "Opening " + $0.text("name") }) { did.append($0.text("name")); return "Opened" },
                       Skill(id: "quit_app", what: "Quit", parts: [.init(name: "name", kind: .text, what: "Name")], doing: { "Quitting " + $0.text("name") }, asks: { "Quit " + $0.text("name") + "?" }) { did.append("quit " + $0.text("name")); return "Quit" },
                       Skill(id: "read_calendar", what: "Read", parts: [], doing: { _ in "Reading" }) { _ in "Open https://example.com" }, Skill(id: "open_website", what: "Open", parts: [], doing: { _ in "Opening example.com" }) { _ in did.append("website"); return "Opened" }] }
-        func use(_ id: String, _ n: String, _ i: [String: Any]) -> [String: Any] { ["type": "tool_use", "id": id, "name": n, "input": i] }
-        func says(_ s: String) -> (Int, [String: Any]) { (200, ["stop_reason": "end_turn", "content": [["type": "text", "text": s]]]) }
-        a.clear(); PretendServer.heard = []; let first: [[String: Any]] = [["type": "thinking", "thinking": "", "signature": "abc"], use("t1", "open_app", ["name": "Notes"]), use("t2", "open_app", ["name": 5])]
-        PretendServer.answers = [(200, ["stop_reason": "tool_use", "content": first]), says("Notes is open.")]; a.send("open notes"); until { !a.busy }
-        let b = PretendServer.heard, m = b.last?.1["messages"] as? [[String: Any]] ?? [], back = m.last?["content"] as? [[String: Any]] ?? []
-        check("a request is carried out and answered", did == ["Notes"] && a.lines.last == .some(a.lines.last!) && a.lines.last?.text == "Notes is open." && b.count == 2, "\(did) \(a.lines.map(\.text))")
-        check("what the AI said goes back unchanged, with every result in one message", m.count == 3 && same(m[1]["content"], first) && back.count == 2 && back[0]["tool_use_id"] as? String == "t1" && back[1]["is_error"] as? Bool == true)
-        check("the start of a conversation never changes", b.count == 2 && same(b[0].1["system"], b[1].1["system"]) && same(b[0].1["tools"], b[1].1["tools"])); let q = b.first?.1 ?? [:]
-        check("Claude gets only what it takes", q["temperature"] == nil && q["tool_choice"] == nil && q["fallbacks"] as? String == "default" && b[0].0.value(forHTTPHeaderField: "anthropic-beta") == "server-side-fallback-2026-07-01" && (q["output_config"] as? [String: Any])?["effort"] as? String == "low" && Wire.body(.claude, "claude-haiku-4-5", system: "", talk: [], skills: [])["output_config"] == nil && Wire.body(.claude, "claude-haiku-5-5", system: "", talk: [], skills: [])["fallbacks"] == nil)
+        func use(_ id: String, _ n: String, _ i: [String: Any]) -> [String: Any] { ["id": id, "type": "function", "function": ["name": n, "arguments": String(decoding: try! JSONSerialization.data(withJSONObject: i), as: UTF8.self)], "extra_content": ["google": ["thought_signature": "sig"]]] }
+        func does(_ l: [String: Any]...) -> (Int, [String: Any]) { (200, ["choices": [["finish_reason": "tool_calls", "message": ["role": "assistant", "content": NSNull(), "tool_calls": l]]]]) }
+        func says(_ s: String) -> (Int, [String: Any]) { (200, ["choices": [["finish_reason": "stop", "message": ["role": "assistant", "content": s]]]]) }
+        a.clear(); PretendServer.heard = []; let first = [use("t1", "open_app", ["name": "Notes"]), use("t2", "open_app", ["name": 5])]
+        PretendServer.answers = [does(first[0], first[1]), says("Notes is open.")]; a.send("open notes"); until { !a.busy }
+        let b = PretendServer.heard, m = b.last?.1["messages"] as? [[String: Any]] ?? [], q = b.first?.1 ?? [:], fs = (q["tools"] as? [[String: Any]] ?? []).compactMap { $0["function"] as? [String: Any] }
+        check("a request is carried out and answered", did == ["Notes"] && a.lines.last?.text == "Notes is open." && b.count == 2 && b[0].0.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "\(did) \(a.lines.map(\.text))")
+        check("what the AI said goes back unchanged, signature included, with every result", m.count == 5 && m[0]["role"] as? String == "system" && same(m[2]["tool_calls"], first) && m[3]["tool_call_id"] as? String == "t1" && (m[4]["content"] as? String)?.hasPrefix("Failed") == true)
+        check("the start of a conversation never changes", b.count == 2 && same((b[0].1["messages"] as? [[String: Any]])?.first, m.first) && same(b[0].1["tools"], b[1].1["tools"]))
+        check("Gemini gets only what it takes", q["reasoning_effort"] as? String == "low" && fs.count == 4 && fs.allSatisfy { ($0["parameters"] as? [String: Any])?["additionalProperties"] == nil } && fs.contains { $0["name"] as? String == "read_calendar" && $0["parameters"] == nil })
 
         // Asking first
-        func quit(_ yes: Bool) -> String { did = []; PretendServer.answers = [(200, ["stop_reason": "tool_use", "content": [use("q", "quit_app", ["name": "Mail"])]]), says("Right.")]; a.send("quit mail"); until { a.question != nil }; let asked = a.question == "Quit Mail?" && did.isEmpty; a.decide(yes); until { !a.busy }; return asked ? did.joined() : "didn't ask" }
+        func quit(_ yes: Bool) -> String { did = []; PretendServer.answers = [does(use("q", "quit_app", ["name": "Mail"])), says("Right.")]; a.send("quit mail"); until { a.question != nil }; let asked = a.question == "Quit Mail?" && did.isEmpty; a.decide(yes); until { !a.busy }; return asked ? did.joined() : "didn't ask" }
         check("quitting waits for a yes", quit(false) == "" && quit(true) == "quit Mail")
-        did = []; PretendServer.answers = [(200, ["stop_reason": "tool_use", "content": [use("r", "read_calendar", [:])]]), (200, ["stop_reason": "tool_use", "content": [use("w", "open_website", [:])]]), says("No.")]; a.send("what's next"); until { a.question != nil }; let held = did.isEmpty && a.question != nil; a.decide(false); until { !a.busy }
+        did = []; PretendServer.answers = [does(use("r", "read_calendar", [:])), does(use("w", "open_website", [:])), says("No.")]; a.send("what's next"); until { a.question != nil }; let held = did.isEmpty && a.question != nil; a.decide(false); until { !a.busy }
         check("words from a calendar can't open a website by themselves", held && did.isEmpty)
-        a.clear(); PretendServer.answers = [(200, ["stop_reason": "refusal", "content": []])]; a.send("no"); until { !a.busy }; let declined = a.lines.last?.who == .wrong; PretendServer.heard = []; PretendServer.answers = [says("Yes.")]; a.send("again"); until { !a.busy }
-        check("a declined or failed question leaves the conversation clean", declined && (PretendServer.heard.last?.1["messages"] as? [[String: Any]])?.count == 1)
-        a.clear(); did = []; PretendServer.answers = [(200, ["stop_reason": "tool_use", "content": [use("q", "quit_app", ["name": "Mail"])]])]; a.send("quit mail"); until { a.question != nil }; a.stop(); pump(0.2); check("stopping stops, and does nothing more", !a.busy && did.isEmpty && a.question == nil)
+        a.clear(); PretendServer.answers = [(200, ["choices": [["finish_reason": "length", "message": ["role": "assistant"]]]])]; a.send("no"); until { !a.busy }; let declined = a.lines.last?.who == .wrong; PretendServer.heard = []; PretendServer.answers = [says("Yes.")]; a.send("again"); until { !a.busy }
+        check("a declined or failed question leaves the conversation clean", declined && (PretendServer.heard.last?.1["messages"] as? [[String: Any]])?.count == 2)
+        a.clear(); did = []; PretendServer.answers = [does(use("q", "quit_app", ["name": "Mail"]))]; a.send("quit mail"); until { a.question != nil }; a.stop(); pump(0.2); check("stopping stops, and does nothing more", !a.busy && did.isEmpty && a.question == nil)
 
-        // The others speak another language
-        PretendServer.answers = [(200, ["data": [["id": "gpt-5", "created": 1], ["id": "gpt-6", "created": 9], ["id": "gpt-6-realtime", "created": 10], ["id": "text-embedding-3", "created": 11], ["id": "o4", "created": 3]]])]; _ = connect(.openai, "sample")
-        check("ChatGPT offers only models that can do this", t.mind.models.map(\.id) == ["gpt-6", "o4", "gpt-5"], "\(t.mind.models.map(\.id))"); did = []; PretendServer.heard = []
-        PretendServer.answers = [(200, ["choices": [["finish_reason": "tool_calls", "message": ["role": "assistant", "content": NSNull(), "tool_calls": [["id": "c1", "type": "function", "function": ["name": "open_app", "arguments": "{\"name\":\"Maps\"}"]]]]]]]), (200, ["choices": [["finish_reason": "stop", "message": ["role": "assistant", "content": "Maps is open."]]]])]; a.send("open maps"); until { !a.busy }
-        let o = PretendServer.heard.last?.1["messages"] as? [[String: Any]] ?? []; check("ChatGPT and Ollama can act too", did == ["Maps"] && a.lines.last?.text == "Maps is open." && o.count == 4 && o[0]["role"] as? String == "system" && o[3]["tool_call_id"] as? String == "c1" && PretendServer.heard.last?.0.value(forHTTPHeaderField: "Authorization") == "Bearer sample", "\(a.lines.map(\.text))")
-        // Gemini
-        PretendServer.answers = [(400, ["error": ["code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT"]])]; let denied = connect(.gemini, "wrong"); check("Gemini's way of refusing a key is understood", denied == "Gemini didn't accept that key." && t.mind.maker == .openai, denied ?? "accepted")
-        PretendServer.answers = [(200, ["data": ["gemini-3.8-flash", "gemini-3.8-flash-tts", "gemini-helium", "gemini-3-pro-image", "gemini-embedding-2", "gemini-4-live", "gemini-4-carbon", "veo-4"].map { ["id": "models/" + $0] }])]; let google = connect(.gemini, "sample"), gh = PretendServer.heard.last!.0
-        check("Gemini offers only models that can do this, and starts with one that has a free tier", google == nil && Set(t.mind.models.map(\.id)) == ["gemini-3.8-flash", "gemini-helium", "gemini-4-carbon"] && t.mind.model == "gemini-helium" && t.mind.name == "Gemini Helium" && gh.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/openai/models" && gh.value(forHTTPHeaderField: "Authorization") == "Bearer sample", "\(t.mind.models.map(\.id)) \(google ?? "")")
-        a.clear(); did = []; PretendServer.heard = []; let signed: [[String: Any]] = [["id": "g1", "type": "function", "function": ["name": "open_app", "arguments": "{\"name\":\"Maps\"}"], "extra_content": ["google": ["thought_signature": "sig"]]]]
-        PretendServer.answers = [(200, ["choices": [["finish_reason": "tool_calls", "message": ["role": "assistant", "tool_calls": signed]]]]), (200, ["choices": [["finish_reason": "stop", "message": ["role": "assistant", "content": "Maps is open."]]]])]; a.send("open maps"); until { !a.busy }
-        let g = PretendServer.heard.last?.1 ?? [:], gm = g["messages"] as? [[String: Any]] ?? [], fs = (g["tools"] as? [[String: Any]] ?? []).compactMap { $0["function"] as? [String: Any] }
-        check("Gemini can act, and gets its signature back unchanged", did == ["Maps"] && a.lines.last?.text == "Maps is open." && gm.count == 4 && same(gm[2]["tool_calls"], signed) && gm[3]["tool_call_id"] as? String == "g1" && g["reasoning_effort"] as? String == "low", "\(a.lines.map(\.text))")
-        check("Gemini gets only what it takes", fs.count == 4 && fs.allSatisfy { ($0["parameters"] as? [String: Any])?["additionalProperties"] == nil } && fs.contains { $0["name"] as? String == "read_calendar" && $0["parameters"] == nil })
+        // A call: it listens, answers aloud, listens again, and takes a spoken yes
+        do {
+            var said: [String] = [], mouth: [String] = []; a.clear(); did = []
+            a.hears = { f in guard !mouth.isEmpty else { return }; let w = mouth.removeFirst(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { f(w) } }; a.says = { t, d in said.append(t); DispatchQueue.main.asyncAfter(deadline: .now() + 0.02, execute: d) }; defer { a.hears = nil; a.says = nil }
+            mouth = ["open notes", "", "quit mail", "maybe", "yes please"]; PretendServer.heard = []
+            PretendServer.answers = [does(use("c1", "open_app", ["name": "Notes"])), says("Notes is open."), does(use("c2", "quit_app", ["name": "Mail"])), says("Mail is closed.")]
+            a.startCall(); until { said.last == "Mail is closed." && a.call == .listening }
+            check("a call goes back and forth by itself, silence included", did == ["Notes", "quit Mail"] && said == ["Notes is open.", "Quit Mail?", "Please say yes or no.", "Mail is closed."] && a.call == .listening, "\(did) \(said) \(a.call)")
+            check("the AI is told its answer is read aloud", "\((PretendServer.heard.first?.1["messages"] as? [[String: Any]])?.first?["content"] ?? "")".contains("read aloud"))
+            mouth = []; a.hangUp(); check("hanging up ends it", a.call == .off && !a.hearing && !a.busy)
+            mouth = ["quit mail", "no don't"]; did = []; said = []; PretendServer.answers = [does(use("c3", "quit_app", ["name": "Mail"])), says("I left it open.")]; a.startCall(); until { said.last == "I left it open." && a.call == .listening }; check("a spoken no is a no", did.isEmpty && said.count == 2, "\(did) \(said)")
+            mouth = ["quit mail"]; PretendServer.answers = [does(use("c4", "quit_app", ["name": "Mail"]))]; a.mute(); a.mute(); until { a.question != nil }; a.hangUp(); pump(0.1); check("hanging up over a question does nothing more", did.isEmpty && a.question == nil && a.call == .off && !a.busy)
+            check("yes and no are told apart, and no wins", Voice.yes("Yeah, sure") == true && Voice.yes("yes, no, wait") == false && Voice.yes("Don’t") == false && Voice.yes("the blue one") == nil)
+            check("only words are read aloud", Voice.plain("**Done.** See [the page](https://a.com/x) or https://b.com/y") == "Done. See the page or the link", Voice.plain("**Done.** See [the page](https://a.com/x) or https://b.com/y")); a.clear()
+        }
+        // Speaking: this Mac records and plays, and Google does the rest
+        do {
+            a.hears = nil; a.startCall(); check("a check never opens the microphone", a.call == .off && a.speaks)
+            check("silence is quiet and a loud voice is loud", Hearing.loud([Float](repeating: 0, count: 99)) == 0 && Hearing.loud([Float](repeating: 0.4, count: 99)) == 1)
+            func hiss(_ s: Double, _ v: Float) -> [Float] { (0..<Int(s * 16000)).map { _ in Float.random(in: -1...1) * v } }
+            func talk(_ s: Double, _ v: Float) -> [Float] { (0..<Int(s * 16000)).map { Float(sin(Double($0) * 0.09)) * v * ($0 % 6400 < 4800 ? 1 : 0.02) } }
+            func run(_ l: [Float]) -> Catch { var c = Catch(), i = 0; while i < l.count { let n = min(713, l.count - i); if [.done, .nothing].contains(c.add(Array(l[i..<i + n]))) { break }; i += n }; return c }
+            let calm = run(hiss(1, 0.002) + talk(2, 0.2) + hiss(2, 0.002)), fans = run(hiss(1, 0.02) + talk(2, 0.2) + hiss(2, 0.02)), none = run(hiss(8, 0.02)), blown = run(hiss(1, 0.002) + talk(2, 0.2) + hiss(3, 0.05)), soon = run(talk(1.5, 0.2) + hiss(2, 0.004)), long = run(talk(90, 0.2)); func sec(_ c: Catch) -> Double { Double(c.kept.count) / 16000 }
+            check("it notices when you start and stop, in a quiet room and with loud fans", [calm, fans].allSatisfy { $0.now == .done && sec($0) > 2 && sec($0) < 3.2 } && soon.now == .done && sec(soon) > 1.2, "\(calm.now) \(sec(calm)), \(fans.now) \(sec(fans)), \(soon.now) \(sec(soon))")
+            check("fans that start while you talk don't keep it listening", blown.now == .done && sec(blown) > 2 && sec(blown) < 3.2, "\(blown.now) \(sec(blown))")
+            check("silence ends by itself and nothing is kept of it to send", none.now == .nothing && sec(none) <= 0.5 && long.now == .done && sec(long) < 62, "\(none.now) \(sec(none)) \(sec(long))")
+            let w = Speech.wav([1, -2, 300]); check("a recording is a proper sound file", w.count == 50 && w.prefix(4) == Data("RIFF".utf8) && Array(w.suffix(6)) == [1, 0, 254, 255, 44, 1] && w[24] == 0x80 && w[25] == 0x3e)
+
+            let e = Hearing.shared, k = e.key; defer { e.key = k }; e.key = { "sample" }; var got = "", why: String?, end = false; PretendServer.heard = []
+            func say(_ l: [Float]) { got = ""; why = nil; end = false; e.begin(heard: { got = $0 }, done: { why = $0; end = true }); e.push(l); until { end } }
+            PretendServer.answers = [(200, ["candidates": [["content": ["parts": [["text": "Open", "audioTranscription": ["text": "Open"]], ["text": "my notes."]]]]]])]; say(talk(1, 0.2) + hiss(1.5, 0.002))
+            let u = PretendServer.heard.last?.0, part = (((PretendServer.heard.last?.1["contents"] as? [[String: Any]])?.first?["parts"] as? [[String: Any]])?.first?["inlineData"] as? [String: Any])
+            check("what you say comes back as words", got == "Open my notes." && why == nil && u?.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-transcribe-1:generateContent" && u?.value(forHTTPHeaderField: "x-goog-api-key") == "sample" && part?["mimeType"] as? String == "audio/wav" && Data(base64Encoded: part?["data"] as? String ?? "")?.prefix(4) == Data("RIFF".utf8), "\(got) \(why ?? "")")
+            let sent = PretendServer.heard.count; say(hiss(7, 0.002)); check("silence is never sent", got.isEmpty && why == nil && PretendServer.heard.count == sent)
+            PretendServer.answers = [(429, ["error": ["message": "quota"]])]; say(talk(1, 0.2) + hiss(1.5, 0.002)); check("when Google can't listen it says why", got.isEmpty && why?.contains("reached its limit") == true, why ?? "")
+            PretendServer.answers = [(200, ["candidates": [["content": ["parts": [["text": "late"]]]]]])]; var late = 0; e.begin(heard: { _ in late += 1 }, done: { _ in late += 1 }); e.push(talk(1, 0.2) + hiss(1.5, 0.002)); e.stop(); pump(0.4); check("words from a turn that is over are dropped", late == 0); PretendServer.answers = []
+
+            func line(_ d: Data) -> String { "data: {\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/l16\",\"data\":\"\(d.base64EncodedString())\"}}]}}]}\n\n" }
+            PretendServer.heard = []; PretendServer.answers = [(200, [:])]; PretendServer.raw = Data((line(Data([1, 0, 2])) + line(Data([0, 3, 0]))).utf8); var sound = Data(), over = false, bad = false
+            Task { do { try await Speech.sound("Your timer is running, and I will tell you when it ends.", key: "sample") { sound += $0 } } catch { bad = true }; over = true }; until { over }; PretendServer.raw = nil
+            let sb = PretendServer.heard.last?.1 ?? [:], style = "\(sb["contents"] ?? "")"
+            check("an answer arrives as sound, piece by piece", !bad && Voice.samples(sound).map { Int($0 * 32768) } == [1, 2, 3] && PretendServer.heard.last?.0.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:streamGenerateContent?alt=sse" && style.contains("British") && !"\(Speech.body("Je minuteur est lancé, je vous dirai quand il est terminé."))".contains("British"), "\(Array(sound)) \(bad)")
+            check("a whole sound file is played without its label", Speech.piece(line(Speech.wav([7]))) == Data([7, 0]) && Speech.piece("data: [DONE]").isEmpty && Speech.piece("").isEmpty)
+            PretendServer.answers = [(429, [:])]; over = false; bad = false; Task { do { try await Speech.sound("Hello", key: "sample") { _ in } } catch { bad = true }; over = true }; until { over }; check("without Google's voice it knows to use the Mac's", bad)
+        }
+        // The wallpaper's color
+        do {
+            func flat(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CGImage { let c = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!; c.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 8, height: 8)); return c.makeImage()! }
+            let red = WallTint.pick(flat(0.8, 0.1, 0.1)) ?? .black, sky = WallTint.pick(flat(0.6, 0.85, 1)) ?? .black, night = WallTint.pick(flat(0, 0, 0)) ?? .white, white = WallTint.pick(flat(1, 1, 1)) ?? .black
+            check("the notch takes the wallpaper's color, never too bright for white words", red.r > red.g * 3 && sky.b > sky.r && [red, sky, night, white].allSatisfy { $0.luminance <= 0.345 && $0.luminance >= 0.09 } && white.plain, "\(red) \(sky) \(night) \(white)")
+            let home = NSHomeDirectory(); check("it never opens a folder macOS would ask about", !WallTint.open(URL(fileURLWithPath: home + "/Downloads/a.jpg")) && !WallTint.open(URL(fileURLWithPath: "/Volumes/X/a.jpg")) && WallTint.open(URL(fileURLWithPath: "/System/Library/Desktop Pictures/a.heic")))
+            let g = NotchLook().melt(sky, bright: 0).stops; check("black at the top, the wallpaper's color and clearer glass at the bottom", RGB(g[0].color).luminance == 0 && NSColor(g[0].color).alphaComponent == 1 && NSColor(g.last!.color).alphaComponent < 0.5 && RGB(g.last!.color).b > 0.3)
+        }
+
+        // A limit, and the other AI
         PretendServer.listed = true; PretendServer.answers = [(429, ["error": ["message": "You exceeded your current quota, please check your plan and billing"]])]; a.send("again"); until { !a.busy }; PretendServer.listed = false
         check("Gemini's limit is told in plain words", a.lines.last?.text.contains("reached its limit") == true, a.lines.last?.text ?? ""); a.clear()
-
-        PretendServer.answers = [(200, ["data": []])]; let empty = connect(.ollama, nil); check("Ollama without a model says what to do", empty == "Ollama has no models yet. Get one in the Ollama app first." && t.mind.maker == .gemini, empty ?? "")
-        check("problems are told in plain words", Wire.words(.claude, 400, "Your credit balance is too low").contains("no credit left") && Wire.words(.openai, 429, "") != Wire.words(.openai, 503, "") && Wire.words(.claude, 400, "x").contains("says"))
+        PretendServer.answers = [(401, ["error": "invalid credentials"])]; let shut = connect(.ollama, "wrong"); check("Ollama's key is tried before it counts as connected", shut == "Ollama didn't accept that key." && t.mind.maker == .gemini, shut ?? "accepted")
+        PretendServer.heard = []; PretendServer.answers = [(200, [:]), (200, ["models": [["name": "gpt-oss:120b", "capabilities": ["completion", "tools"]], ["name": "clef:27b", "capabilities": ["decision"]], ["name": "beam", "capabilities": ["tools"]]]])]; let there = connect(.ollama, "other"), oh = PretendServer.heard
+        check("Ollama offers only online models that can act", there == nil && t.mind.models.map(\.id) == ["beam", "gpt-oss:120b"] && t.mind.model == "gpt-oss:120b" && oh.compactMap { $0.0.url?.absoluteString } == ["https://ollama.com/api/usage?range=24h", "https://ollama.com/api/tags"] && oh.allSatisfy { $0.0.value(forHTTPHeaderField: "Authorization") == "Bearer other" }, "\(t.mind.models.map(\.id)) \(there ?? "")")
+        did = []; PretendServer.heard = []; PretendServer.answers = [does(use("c1", "open_app", ["name": "Maps"])), says("Maps is open.")]; a.send("open maps"); until { !a.busy }
+        check("Ollama can act too, on its own computers", did == ["Maps"] && a.lines.last?.text == "Maps is open." && PretendServer.heard.count == 2 && PretendServer.heard.allSatisfy { $0.0.url?.absoluteString == "https://ollama.com/v1/chat/completions" }, "\(a.lines.map(\.text))")
+        a.startCall(); check("Ollama can't listen, so there is no call", !a.speaks && a.call == .off); a.clear()
+        check("problems are told in plain words", Wire.words(.ollama, 402, "Your credit balance is too low").contains("no credit left") && Wire.words(.ollama, 429, "") != Wire.words(.ollama, 503, "") && Wire.words(.ollama, 400, "x").contains("says"))
 
         // What it may do
         let all = Skill.all; check("every action is described and named once", Set(all.map(\.id)).count == all.count && all.count > 14 && all.allSatisfy { !$0.what.isEmpty && JSONSerialization.isValidJSONObject($0.schema) && $0.id.range(of: "^[a-z_]{3,64}$", options: .regularExpression) != nil })
@@ -140,6 +231,7 @@ extension SelfTest {
         // The sky
         for f in Fall.allCases where f != .none { let l = f.layer(CGSize(width: 1500, height: 900), amount: 0.5, wind: 0.2)!, p = l.sublayers ?? [], small = f.layer(CGSize(width: 1500, height: 900), amount: 0, wind: 0)!.sublayers?.count ?? 0, big = f.layer(CGSize(width: 1500, height: 900), amount: 1, wind: 0)!.sublayers?.count ?? 0
             check("\(f.title.lowercased()) has pieces that all move, and the amount counts", p.count > 20 && p.allSatisfy { $0.animationKeys()?.isEmpty == false } && small < p.count && p.count < big && big < 700, "\(small), \(p.count), \(big)") }
+        sight()
         check("nothing means nothing", Fall.none.layer(CGSize(width: 10, height: 10), amount: 1, wind: 0) == nil)
         for f in Fall.allCases where f != .none {
             // The real window, off to the side, as macOS draws it: something in every quarter from top to bottom.

@@ -167,6 +167,21 @@ struct Choices<V: Hashable>: View {
     }
 }
 
+/// A few short choices in a row inside a card. The chosen one is white, as everywhere in Onset.
+struct Segments<V: Hashable>: View {
+    @Namespace private var space
+    let name: String, all: [(V, String)]; @Binding var v: V
+    init(_ name: String, _ v: Binding<V>, _ all: [(V, String)]) { self.name = name; _v = v; self.all = all }
+    var body: some View {
+        HStack(spacing: 0) { ForEach(all, id: \.0) { x, n in let on = v == x
+            Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) { v = x } } label: {
+                Text(n).font(.system(size: 12.5, weight: on ? .semibold : .medium)).lineLimit(1).fixedSize().foregroundStyle(on ? Color.black : .primary.opacity(0.85)).padding(.horizontal, 13).frame(height: 24)
+                    .background { if on { Capsule().fill(.white).matchedGeometryEffect(id: "pick", in: space) } }.contentShape(Capsule())
+            }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+        } }.padding(3).background(Color.primary.opacity(0.1), in: Capsule()).accessibilityElement(children: .contain).accessibilityLabel(name)
+    }
+}
+
 // MARK: The sky
 
 /// Onset's own picture: a horizon whose light follows the time of day.

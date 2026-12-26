@@ -76,127 +76,6 @@ enum Snap: String, Codable, CaseIterable, Identifiable {
         return CGRect(x: min(max(b.minX, x), b.maxX - ww).rounded(), y: min(max(b.minY, y), b.maxY - h).rounded(), width: ww.rounded(), height: h.rounded())
     }
 }
-/// The parts of the screen edge that react to a dragged window. y points down.
-enum SnapZone: String, Codable, CaseIterable, Identifiable {
-    case left, right, top, topLeft, topRight, bottomLeft, bottomRight, bottomA, bottomB, bottomC
-    var id: String { rawValue }
-    var title: String { ["left": "Left edge", "right": "Right edge", "top": "Top edge", "topLeft": "Top left corner", "topRight": "Top right corner", "bottomLeft": "Bottom left corner", "bottomRight": "Bottom right corner", "bottomA": "Bottom edge, left", "bottomB": "Bottom edge, middle", "bottomC": "Bottom edge, right"][rawValue]! }
-    var usual: Snap { switch self { case .left: return .left; case .right: return .right; case .top: return .maximize; case .topLeft: return .topLeft; case .topRight: return .topRight; case .bottomLeft: return .bottomLeft; case .bottomRight: return .bottomRight; case .bottomA: return .leftThird; case .bottomB: return .centerThird; case .bottomC: return .rightThird } }
-    static func at(_ p: CGPoint, in s: CGRect, reach: Double = 6, corner: Double = 90) -> SnapZone? {
-        guard s.insetBy(dx: -2, dy: -2).contains(p) else { return nil }
-        let l = p.x - s.minX, r = s.maxX - p.x, t = p.y - s.minY, b = s.maxY - p.y
-        guard min(l, r, t, b) <= reach else { return nil }
-        if l < corner && t < corner { return .topLeft }; if r < corner && t < corner { return .topRight }
-        if l < corner && b < corner { return .bottomLeft }; if r < corner && b < corner { return .bottomRight }
-        if l <= reach { return .left }; if r <= reach { return .right }; if t <= reach { return .top }
-        let x = l / s.width; return x < 1.0 / 3 ? .bottomA : x < 2.0 / 3 ? .bottomB : .bottomC
-    }
-}
-
-// MARK: Mouse and keyboard
-
-/// Turns the steps of a mouse wheel into a glide that eases out.
-struct Glide {
-    private(set) var left = (x: 0.0, y: 0.0)
-    private var carry = (x: 0.0, y: 0.0)
-    /// Seconds until about two thirds of the distance is covered.
-    var response = 0.09
-    var moving: Bool { abs(left.x) > 0.4 || abs(left.y) > 0.4 }
-    mutating func push(x: Double, y: Double) {
-        if x * left.x < 0 { left.x = 0; carry.x = 0 }; if y * left.y < 0 { left.y = 0; carry.y = 0 } // turning round stops at once
-        left.x += x; left.y += y
-    }
-    /// Whole points to scroll for this frame. Nothing is lost to rounding.
-    mutating func step(_ dt: Double) -> (x: Int, y: Int) {
-        let k = 1 - exp(-dt / max(0.01, response)), done = !moving
-        let mx = done ? left.x : left.x * k, my = done ? left.y : left.y * k
-        left.x -= mx; left.y -= my; carry.x += mx; carry.y += my
-        let r: FloatingPointRoundingRule = done ? .toNearestOrEven : .towardZero, ox = carry.x.rounded(r), oy = carry.y.rounded(r); carry.x -= ox; carry.y -= oy
-        return (Int(ox), Int(oy))
-    }
-    mutating func stop() { left = (0, 0); carry = (0, 0) }
-}
-/// Drops a press that follows the last release too closely for a finger to have done it.
-struct Debounce {
-    private var up: [Int: Double] = [:], dropped: Set<Int> = []
-    mutating func down(_ k: Int, at t: Double, window: Double) -> Bool {
-        if let u = up[k], t - u >= 0, t - u < window { dropped.insert(k); return false }
-        return true
-    }
-    /// False when this release belongs to a dropped press.
-    mutating func release(_ k: Int, at t: Double) -> Bool { up[k] = t; return dropped.remove(k) == nil }
-}
-/// Two presses close together count as a yes.
-struct DoubleTap {
-    private var last = -100.0
-    mutating func tap(at t: Double, within w: Double) -> Bool { if t - last <= w { last = -100; return true }; last = t; return false }
-}
-
-// MARK: Snippets
-
-struct Snippet: Codable, Equatable, Identifiable {
-    var id = UUID(), trigger = "", text = "", name = "", folder = ""
-    /// Variables in braces are filled in. {cursor} marks where typing continues.
-    static func fill(_ s: String, clipboard: String, now: Date = Date(), locale: Locale = .current, zone: TimeZone = .current) -> (text: String, back: Int) {
-        var out = "", rest = Substring(s), cursor: Int?
-        while let a = rest.firstIndex(of: "{") {
-            out += rest[..<a]
-            guard let b = rest[a...].firstIndex(of: "}") else { out += rest[a...]; rest = ""; break }
-            let whole = rest[a...b], p = rest[rest.index(after: a)..<b].split(separator: ":", maxSplits: 1).map(String.init), f = DateFormatter()
-            f.locale = locale; f.timeZone = zone
-            switch p.first ?? "" {
-            case "clipboard": out += clipboard
-            case "uuid": out += UUID().uuidString
-            case "cursor": cursor = out.count
-            case "date": if p.count > 1 { f.dateFormat = p[1] } else { f.dateStyle = .medium }; out += f.string(from: now)
-            case "time": if p.count > 1 { f.dateFormat = p[1] } else { f.timeStyle = .short }; out += f.string(from: now)
-            case "day": f.dateFormat = "EEEE"; out += f.string(from: now)
-            default: out += whole
-            }
-            rest = rest[rest.index(after: b)...]
-        }
-        out += rest
-        return (out, cursor.map { out.count - $0 } ?? 0)
-    }
-    /// The snippet whose trigger was just finished. The longest wins.
-    static func match(_ typed: String, _ all: [Snippet]) -> Snippet? { all.filter { !$0.trigger.isEmpty && typed.hasSuffix($0.trigger) }.max { $0.trigger.count < $1.trigger.count } }
-}
-
-// MARK: Links
-
-enum Links {
-    static let tracking: Set<String> = ["fbclid", "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "msclkid", "twclid", "ttclid", "yclid", "igshid", "igsh", "mc_cid", "mc_eid", "mkt_tok", "_hsenc", "_hsmi", "__hssc", "__hstc", "__hsfp", "hsctatracking", "vero_id", "vero_conv", "oly_anon_id", "oly_enc_id", "s_cid", "ref_src", "ref_url", "_openstat", "wickedid", "li_fat_id", "epik", "srsltid", "rb_clickid", "irclickid", "cmpid", "guccounter", "guce_referrer", "guce_referrer_sig", "spm", "scm", "trk", "trkinfo", "trackingid"]
-    static let sites: [String: Set<String>] = [
-        "youtube.com": ["si", "pp", "feature"], "youtu.be": ["si", "feature"], "spotify.com": ["si", "context", "nd"], "x.com": ["s", "t"], "twitter.com": ["s", "t"], "tiktok.com": ["_r", "_t", "is_from_webapp", "sender_device"],
-        "amazon.com": ["ref", "ref_", "pf_rd_p", "pf_rd_r", "pd_rd_i", "pd_rd_r", "pd_rd_w", "pd_rd_wg", "psc", "qid", "sr", "tag", "content-id", "crid", "sprefix", "dib", "dib_tag"], "reddit.com": ["share_id", "rdt"], "linkedin.com": ["refid", "lipi"], "google.com": ["ved", "ei", "sa", "sca_esv", "gs_lcp", "sclient", "uact", "iflsig"]]
-    static func matches(_ host: String, _ site: String) -> Bool { host == site || host.hasSuffix("." + site) }
-    /// The same link without tracking. `extra` adds names to remove and `keep` protects names. A site can be given as "name@site.com".
-    static func clean(_ s: String, extra: [String] = [], keep: [String] = []) -> String {
-        guard var c = URLComponents(string: s), let sch = c.scheme?.lowercased(), sch == "http" || sch == "https", let host = c.host?.lowercased() else { return s }
-        // Unwrap links that only forward to the real page.
-        for (h, path, key) in [("google.com", "/url", "q"), ("google.com", "/url", "url"), ("facebook.com", "/l.php", "u"), ("instagram.com", "/", "u"), ("youtube.com", "/redirect", "q"), ("out.reddit.com", "", "url")] where matches(host, h) && (path.isEmpty || c.path == path) && (h != "instagram.com" || host.hasPrefix("l.")) {
-            if let t = c.queryItems?.first(where: { $0.name == key })?.value, t.hasPrefix("http") { return clean(t, extra: extra, keep: keep) }
-        }
-        func listed(_ l: [String], _ n: String) -> Bool { l.contains { x in let p = x.lowercased().split(separator: "@", maxSplits: 1).map(String.init); return p.first == n && (p.count < 2 || matches(host, p[1])) } }
-        let site = sites.filter { matches(host, $0.key) || $0.key == "amazon.com" && host.contains("amazon.") }.reduce(into: Set<String>()) { $0.formUnion($1.value) }
-        guard let q = c.percentEncodedQueryItems else { return s }
-        let left = q.filter { i in
-            let n = (i.name.removingPercentEncoding ?? i.name).lowercased()
-            if listed(keep, n) { return true }
-            return !(n.hasPrefix("utm_") || tracking.contains(n) || site.contains(n) || listed(extra, n))
-        }
-        guard left.count != q.count else { return s }
-        c.percentEncodedQueryItems = left.isEmpty ? nil : left
-        return c.string ?? s
-    }
-    /// Cleans every link inside a piece of text, or returns nil when there was nothing to do.
-    static func cleanText(_ s: String, extra: [String] = [], keep: [String] = []) -> String? {
-        guard s.utf8.count < 100_000, s.contains("://"), let r = try? NSRegularExpression(pattern: "https?://[^\\s<>\"')\\]]+") else { return nil }
-        var out = s
-        for m in r.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() { if let x = Range(m.range, in: s) { let u = String(s[x]), c = clean(u, extra: extra, keep: keep); if c != u, let y = Range(m.range, in: out) { out.replaceSubrange(y, with: c) } } }
-        return out == s ? nil : out
-    }
-}
 
 // MARK: Calculator and units
 
@@ -330,35 +209,6 @@ enum NamePattern {
 
 // MARK: Reading other tools' output
 
-struct Port: Equatable, Identifiable { let pid: Int32, name: String, port: Int, address: String; var udp = false; var id: String { "\(pid):\(port):\(address):\(udp)" }
-    /// Reads the field output of `lsof -F pcn`.
-    static func parse(_ s: String, udp: Bool = false) -> [Port] {
-        var out: [Port] = [], pid: Int32 = 0, name = ""
-        for l in s.split(separator: "\n") {
-            let v = String(l.dropFirst())
-            switch l.first { case "p": pid = Int32(v) ?? 0; case "c": name = v
-            case "n": if !v.contains("->"), let i = v.lastIndex(of: ":"), let n = Int(v[v.index(after: i)...]) { let p = Port(pid: pid, name: name, port: n, address: String(v[..<i]), udp: udp); if !out.contains(where: { $0.pid == pid && $0.port == n }) { out.append(p) } }
-            default: break }
-        }
-        return out.sorted { ($0.port, $0.pid) < ($1.port, $1.pid) }
-    }
-}
-struct Brew: Equatable, Identifiable { let name: String, installed: String, latest: String, cask: Bool; var id: String { (cask ? "c:" : "f:") + name }; var outdated: Bool { !latest.isEmpty && latest != installed }
-    /// Reads `brew info --json=v2 --installed`.
-    static func parse(_ d: Data) -> [Brew] {
-        guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [] }
-        let f = (o["formulae"] as? [[String: Any]] ?? []).compactMap { x -> Brew? in
-            guard let n = x["name"] as? String else { return nil }
-            let old = x["outdated"] as? Bool ?? false, i = (x["installed"] as? [[String: Any]])?.last?["version"] as? String ?? "", l = (x["versions"] as? [String: Any])?["stable"] as? String ?? ""
-            return Brew(name: n, installed: i, latest: old ? l : i, cask: false)
-        }
-        let c = (o["casks"] as? [[String: Any]] ?? []).compactMap { x -> Brew? in
-            guard let n = x["token"] as? String else { return nil }
-            let i = x["installed"] as? String ?? "", old = x["outdated"] as? Bool ?? false; return Brew(name: n, installed: i, latest: old ? x["version"] as? String ?? "" : i, cask: true)
-        }
-        return (f + c).sorted { ($0.outdated ? 0 : 1, $0.name) < ($1.outdated ? 0 : 1, $1.name) }
-    }
-}
 enum Version {
     static func newer(_ a: String, than b: String) -> Bool {
         func p(_ s: String) -> [Int] { s.split { !$0.isNumber }.map { Int($0) ?? 0 } }
@@ -453,79 +303,6 @@ struct Rounds: Codable, Equatable {
     func minutes(_ s: Step) -> Int { switch s { case .focus: return focus; case .short: return short; case .long: return long; case .done: return 0 } }
 }
 
-// MARK: AI agents
-
-/// One line of an agent's own log on this Mac. Only counts and states are read, never what was said.
-struct AgentLine: Equatable {
-    var id = "", at = Date.distantPast, input = 0, cached = 0, output = 0, folder = "", ended = false, started = false
-    /// The tool it has asked for and not had an answer about yet.
-    var ask = ""
-    /// The share of a plan's limits already used, when the agent writes it down.
-    var limit: Double?, resets: Date?
-    static func date(_ s: String?) -> Date { guard let s else { return .distantPast }; let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; if let d = f.date(from: s) { return d }; f.formatOptions = .withInternetDateTime; return f.date(from: s) ?? .distantPast }
-    static func claude(_ d: Data) -> AgentLine? {
-        guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let t = o["type"] as? String, t == "assistant" || t == "user" else { return nil }
-        var l = AgentLine(); l.at = date(o["timestamp"] as? String); l.folder = o["cwd"] as? String ?? ""; let m = o["message"] as? [String: Any] ?? [:]
-        guard t == "assistant" else { l.started = true; return l }
-        l.id = (m["id"] as? String ?? "") + (o["requestId"] as? String ?? ""); l.ended = m["stop_reason"] as? String == "end_turn"
-        l.ask = (m["content"] as? [[String: Any]] ?? []).last { $0["type"] as? String == "tool_use" }?["name"] as? String ?? ""
-        let u = m["usage"] as? [String: Any] ?? [:]; func n(_ k: String) -> Int { u[k] as? Int ?? 0 }
-        l.cached = n("cache_read_input_tokens"); l.input = n("input_tokens") + n("cache_creation_input_tokens"); l.output = n("output_tokens"); return l
-    }
-    static func codex(_ d: Data) -> AgentLine? {
-        guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let p = o["payload"] as? [String: Any] else { return nil }
-        var l = AgentLine(); l.at = date(o["timestamp"] as? String); l.folder = p["cwd"] as? String ?? ""
-        switch p["type"] as? String {
-        case "token_count":
-            if let u = (p["info"] as? [String: Any])?["last_token_usage"] as? [String: Any] { let c = u["cached_input_tokens"] as? Int ?? 0; l.cached = c; l.input = max(0, (u["input_tokens"] as? Int ?? 0) - c); l.output = u["output_tokens"] as? Int ?? 0 }
-            if let r = (p["rate_limits"] as? [String: Any])?["primary"] as? [String: Any] { l.limit = r["used_percent"] as? Double; l.resets = (r["resets_at"] as? Double).map(Date.init(timeIntervalSince1970:)) }
-        case "task_complete", "turn_aborted": l.ended = true
-        case "task_started", "user_message", "function_call_output": l.started = true
-        case "function_call": let a = p["arguments"] as? String ?? ""; if a.contains("require_escalated") || a.contains("\"with_escalated_permissions\":true") { l.ask = "approval" } else if l.folder.isEmpty { return nil }
-        default: if l.folder.isEmpty { return nil }
-        }
-        return l
-    }
-    static func openCode(_ d: Data) -> AgentLine? {
-        guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], o["role"] as? String == "assistant", let t = o["tokens"] as? [String: Any] else { return nil }
-        var l = AgentLine(); l.id = o["id"] as? String ?? ""; let time = o["time"] as? [String: Any]; l.at = Date(timeIntervalSince1970: (time?["created"] as? Double ?? 0) / 1000); l.ended = time?["completed"] != nil
-        l.input = t["input"] as? Int ?? 0; l.output = t["output"] as? Int ?? 0; l.cached = (t["cache"] as? [String: Any])?["read"] as? Int ?? 0; l.folder = (o["path"] as? [String: Any])?["cwd"] as? String ?? ""; return l
-    }
-    /// Gemini keeps a whole chat in one file.
-    static func gemini(_ d: Data) -> AgentLine? {
-        guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let l = o["messages"] as? [[String: Any]], let z = l.last else { return nil }
-        var r = AgentLine(); r.id = o["sessionId"] as? String ?? ""; r.at = date(z["timestamp"] as? String ?? o["lastUpdated"] as? String); r.ended = z["type"] as? String == "gemini"
-        for m in l { let t = m["tokens"] as? [String: Any] ?? [:]; func n(_ k: String) -> Int { t[k] as? Int ?? 0 }; r.cached += n("cached"); r.input += max(0, n("input") - n("cached")); r.output += n("output") + n("thoughts") }; return r
-    }
-    static func copilot(_ d: Data) -> AgentLine? {
-        guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let t = o["type"] as? String else { return nil }; let p = o["data"] as? [String: Any] ?? [:]
-        var l = AgentLine(); l.at = date(o["timestamp"] as? String); l.id = o["id"] as? String ?? ""
-        switch t {
-        case "session.start": l.folder = (p["context"] as? [String: Any])?["cwd"] as? String ?? ""; if l.folder.isEmpty { return nil }
-        case "user.message", "assistant.turn_start": l.started = true
-        case "assistant.message": l.output = p["outputTokens"] as? Int ?? 0
-        case "assistant.turn_end": l.ended = true
-        default: return nil
-        }
-        return l
-    }
-    /// Whether an unanswered request means someone has to answer. Edits happen at once when they are allowed, so a wait gives them away. A command may simply be running.
-    static func waits(_ tool: String, for s: Double, running: Bool) -> Bool {
-        guard s < 7200 else { return false }
-        switch tool { case "AskUserQuestion", "ExitPlanMode", "approval": return s > 1; case "Edit", "Write", "MultiEdit", "NotebookEdit": return s > 7; case "Bash": return s > 9 && !running; default: return false }
-    }
-    static func short(_ n: Int) -> String { n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1e6) : n >= 1000 ? "\(n / 1000)K" : "\(n)" }
-}
-/// Only says something once per problem, and not again until it has clearly gone.
-struct Alarm {
-    private var since: Double?, told = false
-    init() {}
-    mutating func check(_ v: Double, over limit: Double, calm: Double, wait: Double, now: Double) -> Bool {
-        if v < limit { since = nil; if v < limit - calm { told = false }; return false }
-        if since == nil { since = now }; guard !told, now - since! >= wait else { return false }; told = true; return true
-    }
-}
-
 /// Checks that need nothing but this file. They run on the Mac with everything else, and anywhere Swift runs.
 enum LogicTests {
     static func run(_ check: (String, Bool, String) -> Void) {
@@ -539,27 +316,9 @@ enum LogicTests {
         check("center keeps the size", Snap.center.frame(in: s, window: w) == CGRect(x: 450, y: 275, width: 600, height: 400), "")
         check("repeat steps through sizes", Snap.left.next(0) == .left && Snap.left.next(1) == .leftTwoThirds && Snap.left.next(3) == .left && Snap.center.next(2) == .center, "")
         let t = CGRect(x: 1500, y: 0, width: 750, height: 450); check("moving to another display keeps the share", Snap.carry(a, from: s, to: t).maxX <= t.maxX && Snap.carry(CGRect(x: 0, y: 25, width: 750, height: 900), from: s, to: t) == CGRect(x: 1500, y: 0, width: 375, height: 450), "")
-        check("edges and corners", SnapZone.at(CGPoint(x: 1, y: 400), in: s) == .left && SnapZone.at(CGPoint(x: 3, y: 30), in: s) == .topLeft && SnapZone.at(CGPoint(x: 700, y: 26), in: s) == .top && SnapZone.at(CGPoint(x: 700, y: 924), in: s) == .bottomB && SnapZone.at(CGPoint(x: 700, y: 400), in: s) == nil, "")
 
-        var g = Glide(), sum = 0; g.push(x: 0, y: 100); for _ in 0..<240 { sum += g.step(1 / 120).y }
-        check("smooth scrolling covers the exact distance", sum == 100 && !g.moving, "\(sum)")
-        g.push(x: 0, y: 200); _ = g.step(0.01); g.push(x: 0, y: -50); check("turning round stops the glide", g.left.y == -50, "\(g.left)")
-        var d = Debounce(); let first = d.down(1, at: 0, window: 0.05), up1 = d.release(1, at: 0.1), again = d.down(1, at: 0.12, window: 0.05), up2 = d.release(1, at: 0.13), later = d.down(1, at: 0.4, window: 0.05), other = d.down(2, at: 0.11, window: 0.05)
-        check("double presses are dropped", first && up1 && !again && !up2 && later && other, "")
-        var q = DoubleTap(); let q1 = q.tap(at: 1, within: 0.5), q2 = q.tap(at: 1.3, within: 0.5), q3 = q.tap(at: 1.5, within: 0.5); check("double press confirms once", !q1 && q2 && !q3, "")
+        let utc = TimeZone(identifier: "UTC")!, day = Date(timeIntervalSince1970: 1_700_000_000)
 
-        let utc = TimeZone(identifier: "UTC")!, en = Locale(identifier: "en_US_POSIX"), day = Date(timeIntervalSince1970: 1_700_000_000)
-        let f = Snippet.fill("Hi {clipboard}, {date:yyyy-MM-dd} {cursor}end {odd} {", clipboard: "Sam", now: day, locale: en, zone: utc)
-        check("snippet variables", f.text == "Hi Sam, 2023-11-14 end {odd} {" && f.back == 11, "\(f)")
-        let all = [Snippet(trigger: ";a", text: "1"), Snippet(trigger: "x;a", text: "2"), Snippet(trigger: "", text: "3")]
-        check("longest trigger wins", Snippet.match("foox;a", all)?.text == "2" && Snippet.match("oo;a", all)?.text == "1" && Snippet.match("nope", all) == nil, "")
-
-        check("tracking is removed", Links.clean("https://ex.com/p?utm_source=a&id=5&fbclid=z#top") == "https://ex.com/p?id=5#top" && Links.clean("https://youtu.be/abc?si=xyz&t=30") == "https://youtu.be/abc?t=30", "")
-        check("other parts of a link are untouched", Links.clean("https://ex.com/p?q=a%20b%2Bc&t=1") == "https://ex.com/p?q=a%20b%2Bc&t=1" && Links.clean("mailto:a@b.c?utm_source=1") == "mailto:a@b.c?utm_source=1", "")
-        check("forwarding links are opened up", Links.clean("https://www.google.com/url?q=https%3A%2F%2Fex.com%2Fa%3Futm_medium%3Dx&sa=D") == "https://ex.com/a", Links.clean("https://www.google.com/url?q=https%3A%2F%2Fex.com%2Fa%3Futm_medium%3Dx&sa=D"))
-        check("own link rules", Links.clean("https://shop.ex.com/?ref=1&utm_id=2", extra: ["ref@ex.com"], keep: ["utm_id"]) == "https://shop.ex.com/?utm_id=2" && Links.clean("https://o.com/?ref=1", extra: ["ref@ex.com"]) == "https://o.com/?ref=1", "")
-        check("lookalike sites keep their parts", Links.clean("https://notx.com/?s=1") == "https://notx.com/?s=1", "")
-        check("links inside text", Links.cleanText("see https://a.com/?gclid=1 and https://b.com/?x=1.") == "see https://a.com/ and https://b.com/?x=1." && Links.cleanText("nothing here") == nil, Links.cleanText("see https://a.com/?gclid=1 and https://b.com/?x=1.") ?? "")
 
         for (e, v) in [("2+3*4", 14.0), ("(2+3)*4", 20), ("2^3^2", 512), ("-3^2", -9), ("15% of 80", 12), ("80+15%", 92), ("1,250 / 5", 250), ("sqrt(16)+1", 5), ("5!", 120), ("2(3+1)", 8), ("7×6", 42)] { let r = Calc.value(e); check("sum \(e)", r.map { abs($0 - v) < 1e-9 } ?? false, "\(r ?? .nan)") }
         check("words and plain numbers are not sums", ["hello", "42", "", "1/0", "2+", "(3", "e"].allSatisfy { Calc.value($0) == nil }, "")
@@ -572,22 +331,12 @@ enum LogicTests {
         check("search finds what people mean", best("vsc") == "Visual Studio Code" && best("memo") == "Voice Memos" && best("cafe") == "Café" && best("disc") == "Discord" && best("zzz") == nil, "")
         check("color formats", ColorText.hex.text(90 / 255, 169 / 255, 1) == "#5AA9FF" && ColorText.rgb.text(1, 0, 0) == "rgb(255, 0, 0)" && ColorText.hsl.text(90 / 255, 169 / 255, 1) == "hsl(211, 100%, 68%)" && ColorText.hsl.text(1, 1, 1) == "hsl(0, 0%, 100%)", ColorText.hsl.text(90 / 255, 169 / 255, 1))
         check("file names", NamePattern.fill("{app} {date} {time} {n}", app: "A/B", number: 7, now: day, zone: utc) == "A-B 2023-11-14 22.13.20 7" && NamePattern.fill(" . ", app: "", number: 1, now: day, zone: utc).hasPrefix("Capture"), "")
-        check("open ports", Port.parse("p10\ncnode\nf3\nn*:3000\nf4\nn[::]:3000\np5\ncpostgres\nn127.0.0.1:5432\n") == [Port(pid: 10, name: "node", port: 3000, address: "*"), Port(pid: 5, name: "postgres", port: 5432, address: "127.0.0.1")], "")
-        let j = Data(#"{"formulae":[{"name":"wget","versions":{"stable":"1.25"},"installed":[{"version":"1.24"}],"outdated":true}],"casks":[{"token":"arc","version":"2","installed":"2","outdated":false}]}"#.utf8)
-        check("Homebrew packages", Brew.parse(j).map(\.name) == ["wget", "arc"] && Brew.parse(j)[0].outdated && !Brew.parse(j)[1].outdated, "")
         check("versions compare by number", Version.newer("1.10", than: "1.9") && !Version.newer("2.0", than: "2") && Version.newer("3.0.1", than: "3.0"), "")
         check("update feeds skip betas", Version.feed("<rss><item><sparkle:channel>beta</sparkle:channel><sparkle:shortVersionString>9</sparkle:shortVersionString></item><item><enclosure sparkle:shortVersionString=\"1.4\"/></item><item><sparkle:shortVersionString>1.12</sparkle:shortVersionString></item></rss>") == "1.12", "")
         func row(_ i: Int) -> [Double] { [Double((i * 37) % 251), Double((i * i) % 241), Double((i * 91) % 199)] }
         let bar = (0..<20).map { [Double($0), 0, 0] }, pa = bar + (0..<180).map(row), pb = bar + (0..<180).map { row($0 + 47) }, st = Stitch.still(pa, pb)
         check("scrolling pictures line up", st.top == 20 && Stitch.shift(pa, pb, top: st.top) == 47 && Stitch.shift(pa, pa) == 0, "\(st) \(Stitch.shift(pa, pb, top: st.top) ?? -1)")
         check("unrelated pictures don't join", Stitch.shift(pa, (0..<200).map { _ in [250, 0, 250] }) == nil, "")
-        let cl = AgentLine.claude(Data(#"{"type":"assistant","timestamp":"2026-01-02T03:04:05.678Z","cwd":"/a/b","requestId":"r","message":{"id":"m","stop_reason":"end_turn","usage":{"input_tokens":2,"cache_creation_input_tokens":10,"cache_read_input_tokens":50,"output_tokens":7}}}"#.utf8))
-        check("Claude usage", cl?.input == 12 && cl?.cached == 50 && cl?.output == 7 && cl?.ended == true && cl?.id == "mr" && cl!.at > .distantPast, "")
-        let cx = AgentLine.codex(Data(#"{"timestamp":"2026-01-02T03:04:05Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":5}},"rate_limits":{"primary":{"used_percent":42.5,"resets_at":1800000000}}}}"#.utf8))
-        check("Codex usage", cx?.input == 40 && cx?.cached == 60 && cx?.output == 5 && cx?.limit == 42.5, "")
-        check("OpenCode usage", AgentLine.openCode(Data(#"{"id":"x","role":"assistant","time":{"created":1700000000000,"completed":1},"tokens":{"input":3,"output":4,"cache":{"read":5}}}"#.utf8)).map { [$0.input, $0.output, $0.cached] } == [3, 4, 5], "")
-        var al = Alarm(); let a1 = al.check(95, over: 90, calm: 5, wait: 10, now: 0), a2 = al.check(95, over: 90, calm: 5, wait: 10, now: 11), a3 = al.check(95, over: 90, calm: 5, wait: 10, now: 30); _ = al.check(88, over: 90, calm: 5, wait: 10, now: 40); let a4 = al.check(95, over: 90, calm: 5, wait: 0, now: 50); _ = al.check(80, over: 90, calm: 5, wait: 10, now: 60)
-        check("alerts speak once per problem", !a1 && a2 && !a3 && !a4 && al.check(95, over: 90, calm: 5, wait: 0, now: 70), "")
         let l = Lyric.parse("[ar:X]\n[00:12.50]Two\n[00:01.00][01:00.00]One\n"); check("timed lyrics", l == [Lyric(at: 1, text: "One"), Lyric(at: 12.5, text: "Two"), Lyric(at: 60, text: "One")] && Lyric.index(l, at: 13) == 1 && Lyric.index(l, at: 0) == nil, "")
         var r = AwakeRules(); let none = r.met(power: true, display: true, running: []); r.onPower = true; r.apps = ["a"]
         let any = r.met(power: false, display: false, running: ["a"]); r.all = true; check("keep awake rules", !none && any && !r.met(power: false, display: false, running: ["a"]) && r.met(power: true, display: false, running: ["a"]), "")

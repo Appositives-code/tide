@@ -427,7 +427,7 @@ struct AirPage: View {
             Panel {
                 Toggle(isOn: $t.air.edge) { label("AirDrop at the edge", "The whole side of the screen opens as a file gets there") }
                 if t.air.edge {
-                    HStack { Text("Side"); Spacer(); Picker("Side", selection: $t.air.left) { Text("Left").tag(true); Text("Right").tag(false) }.pickerStyle(.segmented).labelsHidden().fixedSize() }.font(.system(size: 13))
+                    HStack { Text("Side"); Spacer(); Segments("Side", $t.air.left, [(true, "Left"), (false, "Right")]) }.font(.system(size: 13))
                     slide("Comes out within", $t.air.reach, 20...200, "\(Int(t.air.reach)) pt")
                     if onset_air_ready() { Toggle(isOn: $look.look.airList) { label("Show people nearby", "Uses parts of AirDrop that Apple hasn't opened to apps. Off, this side opens AirDrop's own window") } }
                 }

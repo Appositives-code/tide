@@ -22,11 +22,12 @@ final class Skyfall {
         c.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in self?.refresh() }
         refresh()
     }
+    func rest(_ v: Bool, _ why: String = "game") { guard watching, away.contains(why) != v else { return }; if v { away.insert(why) } else { away.remove(why) }; refresh() }
     /// A slider changes many times a second, and one new sky at the end is enough.
     func later() { soon?.cancel(); let w = DispatchWorkItem { [weak self] in self?.refresh() }; soon = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: w) }
     func refresh() {
-        let f = Tools.shared.fall; clear(); guard watching, f.kind != .none, away.isEmpty, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        sheets = NSScreen.screens.map { Self.sheet($0.frame, f) }; sheets.forEach { $0.orderFrontRegardless() }
+        let f = Tools.shared.fall; clear(); Sight.shared.changed(); guard watching, f.kind != .none, away.subtracting(f.front ? ["covered"] : ["game"]).isEmpty, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        sheets = NSScreen.screens.map { s in let w = Self.sheet(s.frame, f); if !f.front { (w.contentView as? FallView)?.room = LiveWall.room(s) }; return w }; sheets.forEach { $0.orderFrontRegardless() }
     }
     func clear() { sheets.forEach { $0.orderOut(nil); $0.contentView = nil }; sheets = [] }
     static func sheet(_ r: NSRect, _ f: FallPrefs) -> NSWindow {
@@ -40,12 +41,14 @@ final class Skyfall {
 }
 final class FallView: NSView {
     private var shown: (FallPrefs, CGSize)?
+    /// Where it falls. Behind the Dock and the menu bar nothing moves, because macOS would have to blur it again and again.
+    var room: CGRect? { didSet { shown = nil; fill() } }
     var f: FallPrefs { didSet { fill() } }
     init(frame r: NSRect, _ f: FallPrefs) { self.f = f; super.init(frame: r); layer = CALayer(); wantsLayer = true; fill() }
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ p: NSPoint) -> NSView? { nil }
     override func layout() { super.layout(); fill() }
-    private func fill() { guard shown?.0 != f || shown?.1 != bounds.size else { return }; shown = (f, bounds.size); layer?.sublayers?.forEach { $0.removeFromSuperlayer() }; if let l = f.kind.layer(bounds.size, amount: f.amount, wind: f.wind) { layer?.addSublayer(l) } }
+    private func fill() { guard shown?.0 != f || shown?.1 != bounds.size else { return }; shown = (f, bounds.size); layer?.sublayers?.forEach { $0.removeFromSuperlayer() }; if let l = f.kind.layer(bounds.size, amount: f.amount, wind: f.wind) { if let r = room { l.bounds = r; l.frame = r }; layer?.addSublayer(l) } }
 }
 /// The same sky, small, for the settings.
 struct FallStage: NSViewRepresentable {
@@ -64,7 +67,7 @@ struct FallPanel: View {
                 slide("Amount", $t.fall.amount, 0...1, "\(Int(t.fall.amount * 100))%")
                 slide("Wind", $t.fall.wind, -1...1, abs(t.fall.wind) < 0.05 ? "Still" : t.fall.wind < 0 ? "Left" : "Right")
                 Toggle(isOn: $t.fall.front) { label("In front of windows", "Off, it stays on the wallpaper, behind your windows and icons") }
-                Text("Rests in Low Power Mode, while the Mac is locked and while the display sleeps.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text("Rests in Low Power Mode, while the Mac is locked or asleep, and while windows cover all of the desktop.").font(.system(size: 11.5)).foregroundStyle(.secondary)
             }.toggleStyle(Trailing())
         }
     }

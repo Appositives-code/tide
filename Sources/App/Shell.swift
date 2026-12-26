@@ -62,6 +62,7 @@ struct Shell: View {
     @ViewBuilder private var page: some View {
         switch nav.page {
         case .home: EmptyView()
+        case .today: TodayPage()
         case .activity: ActivityPage()
         case .temperature: TemperaturePage()
         case .performance: PerformancePage()
@@ -72,7 +73,6 @@ struct Shell: View {
         case .lock: LockPage()
         case .weather: WeatherPage()
         case .airdrop: AirPage()
-        case .face: FacePage()
         case .assistant: AssistantPage()
         case .wallpaper: WallpaperPage()
         case .utilities: UtilitiesPage()

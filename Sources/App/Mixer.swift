@@ -79,6 +79,7 @@ final class Mixer: ObservableObject {
     @Published private(set) var apps: [App] = []
     @Published private(set) var failed: String?
     private var channels: [String: Channel] = [:], timer: Timer?, running = false
+    private var known: (pids: [pid_t], at: Date, names: [String: String]) = ([], .distantPast, [:])
     static var supported: Bool { if #available(macOS 14.2, *) { return true }; return false }
     func start() { guard !running else { return }; running = true; refresh(); timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }; timer?.tolerance = 0.5 }
     func stop() { running = false; timer?.invalidate(); timer = nil; channels.values.forEach { $0.stop() }; channels = [:]; apps = [] }
@@ -89,7 +90,10 @@ final class Mixer: ObservableObject {
     }
     func refresh() {
         guard running, #available(macOS 14.2, *) else { return }
-        let regular = Dictionary(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }.compactMap { a in a.bundleIdentifier.map { ($0, a.localizedName ?? $0) } }) { a, _ in a }
+        // Asking macOS about every open app takes longer than all the rest, so it is asked again only when an app opened or quit.
+        let open = NSWorkspace.shared.runningApplications, pids = open.map(\.processIdentifier)
+        if pids != known.pids || Date().timeIntervalSince(known.at) > 60 { known = (pids, Date(), Dictionary(open.filter { $0.activationPolicy != .prohibited }.compactMap { a in a.bundleIdentifier.map { ($0, a.localizedName ?? $0) } }) { a, _ in a }) }
+        let regular = known.names
         var found: [String: ([AudioObjectID], Bool)] = [:]
         for o in Audio.ids(Audio.system, kAudioHardwarePropertyProcessObjectList) {
             guard let b = Audio.text(o, kAudioProcessPropertyBundleID), !b.isEmpty, b != Bundle.main.bundleIdentifier else { continue }
@@ -100,11 +104,11 @@ final class Mixer: ObservableObject {
         let p = Tools.shared.sound
         let l = found.map { App(id: $0.key, name: regular[$0.key] ?? $0.key, playing: $0.value.1, processes: $0.value.0.sorted()) }.filter { !(p.apps[$0.id]?.hidden ?? false) }
             .sorted { a, b in let x = p.apps[a.id]?.pinned ?? false, y = p.apps[b.id]?.pinned ?? false; return x != y ? x : a.name.localizedStandardCompare(b.name) == .orderedAscending }
-        if l != apps { apps = l }; AppCast.shared.follow(l)
+        if l != apps { apps = l }
         let main = Audio.text(Audio.current(input: false), kAudioDevicePropertyDeviceUID) ?? "", there = Set(Audio.devices(input: false).map(\.uid)); var bad: String?
         for a in l {
             let m = p.apps[a.id] ?? .init(), out = there.contains(m.output) ? m.output : main
-            if m.plain || !a.playing || !Tools.shared.has(.mixer) || AppCast.shared.app?.id == a.id { if let c = channels.removeValue(forKey: a.id) { c.stop() }; continue }
+            if m.plain || !a.playing || !Tools.shared.has(.mixer) { if let c = channels.removeValue(forKey: a.id) { c.stop() }; continue }
             if let c = channels[a.id], c.processes == a.processes, c.output == out { c.gain = Float(m.volume); c.shape(m.tone); continue }
             channels.removeValue(forKey: a.id)?.stop()
             if let c = Channel(processes: a.processes, output: out, gain: Float(m.volume)) { c.shape(m.tone); channels[a.id] = c } else { bad = "macOS didn't allow Onset to change app sound. Turn on Onset under Screen & System Audio Recording." }
@@ -125,13 +129,11 @@ struct MixerList: View {
     @ObservedObject var t = Tools.shared
     @State private var outs: [Audio.Device] = []
     @State private var toned: String?
-    @ObservedObject private var cast = AppCast.shared
     var body: some View {
-        let l = m.apps.filter { $0.id != cast.app?.id }.filter { $0.playing || !t.sound.hideQuiet || t.sound.apps[$0.id] != nil }
+        let l = m.apps.filter { $0.playing || !t.sound.hideQuiet || t.sound.apps[$0.id] != nil }
         VStack(spacing: 9) {
-            if cast.app != nil { CastRow(tight: tight) }
             if !Mixer.supported { Text("The mixer needs macOS 14.2 or later.").font(.system(size: 12)).foregroundStyle(.secondary) }
-            else if l.isEmpty, cast.app == nil { Text("Nothing is playing. Apps appear here when they make a sound.").font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+            else if l.isEmpty { Text("Nothing is playing. Apps appear here when they make a sound.").font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             if let f = m.failed { Text(f).font(.system(size: 12)).foregroundStyle(Theme.ember) }
             ForEach(l) { a in
                 let mix = t.sound.apps[a.id] ?? .init()
@@ -144,7 +146,6 @@ struct MixerList: View {
                     Menu {
                         Button { m.set(a.id) { $0.output = "" } } label: { Label("Same as the Mac", systemImage: mix.output.isEmpty ? "checkmark" : "macbook") }
                         ForEach(outs) { o in Button { m.set(a.id) { $0.output = o.uid } } label: { Label(o.name, systemImage: mix.output == o.uid ? "checkmark" : o.symbol) } }
-                        if t.has(.airplay), a.playing { Button { cast.start(a) } label: { Label("AirPlay speaker…", systemImage: "airplayaudio") } }
                         Divider(); Button(mix.pinned ? "Unpin" : "Pin to top") { m.set(a.id) { $0.pinned.toggle() } }; Button("Hide") { m.set(a.id) { $0.hidden = true } }; Button("Reset") { m.set(a.id) { $0.volume = 1; $0.output = ""; $0.tone = nil } }
                     } label: { Image(systemName: mix.output.isEmpty ? "ellipsis.circle" : "airplayaudio") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for \(a.name)")
                 }
@@ -158,34 +159,18 @@ struct MixerList: View {
 
 // MARK: Devices and microphones
 
-/// Reacts when speakers, headphones and microphones come and go.
+/// Keeps the mixer and a muted microphone right when speakers, headphones and microphones come and go.
 final class SoundDesk {
     static let shared = SoundDesk()
-    private var listening = false, before: [Audio.Device] = [], mics: Set<String> = [], main: AudioObjectID = 0
+    private var listening = false
     private lazy var block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.changed() }
     func refresh() {
-        let t = Tools.shared, want = t.has(.audioOrder) || t.has(.quietUnplug) || t.has(.micKey) || t.has(.mixer) || t.has(.airplay)
+        let t = Tools.shared, want = t.has(.micKey) || t.has(.mixer)
         if want != listening { listening = want; for s in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] { var a = Audio.addr(s); if want { AudioObjectAddPropertyListenerBlock(Audio.system, &a, .main, block) } else { AudioObjectRemovePropertyListenerBlock(Audio.system, &a, .main, block) } } }
-        if want { before = Audio.devices(input: false); mics = Set(Audio.devices(input: true).map(\.uid)); main = Audio.current(input: false); order() }
-        t.has(.mixer) || t.has(.airplay) ? Mixer.shared.start() : Mixer.shared.stop(); if t.has(.mixer) { Mixer.shared.refresh() }; MusicBlock.set(t.has(.musicBlock))
+        if t.has(.mixer) { Mixer.shared.start(); Mixer.shared.refresh() } else { Mixer.shared.stop() }
     }
     private func changed() {
-        let now = Audio.devices(input: false), t = Tools.shared
-        if t.has(.quietUnplug), let old = before.first(where: { $0.id == main }), old.portable, !now.contains(where: { $0.uid == old.uid }) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { if let v = Volume.shared.level, v > Float(t.sound.unplugLevel) { _ = Volume.shared.set(Float(t.sound.unplugLevel)) } }
-        }
-        let heard = Set(Audio.devices(input: true).map(\.uid)), arrived = heard != mics || Set(now.map(\.uid)) != Set(before.map(\.uid)); before = now; mics = heard; main = Audio.current(input: false); if arrived { order() }
-        if t.has(.micKey), MicMute.shared.on { MicMute.shared.apply(true) }; if t.has(.mixer) { Mixer.shared.refresh() }
-    }
-    /// The first name on the list that is connected.
-    static func best(_ order: [String], _ there: [String]) -> String? { order.first { there.contains($0) } }
-    private func order() {
-        guard Tools.shared.has(.audioOrder) else { return }
-        for input in [false, true] { let l = Audio.devices(input: input), o = input ? Tools.shared.sound.inputs : Tools.shared.sound.outputs; if let u = Self.best(o, l.map(\.uid)), let d = l.first(where: { $0.uid == u }), d.id != Audio.current(input: input) { Audio.use(d.id, input: input) } }
-    }
-    func nextOutput() {
-        let c = Tools.shared.sound.cycle, l = Audio.devices(input: false).filter { c.isEmpty || c.contains($0.uid) }; guard !l.isEmpty else { return }
-        let i = l.firstIndex { $0.id == Audio.current(input: false) } ?? -1, d = l[(i + 1) % l.count]; Audio.use(d.id, input: false); Banner.shared.show(d.name, symbol: d.symbol)
+        let t = Tools.shared; if t.has(.micKey), MicMute.shared.on { MicMute.shared.apply(true) }; if t.has(.mixer) { Mixer.shared.refresh() }
     }
 }
 /// Mutes every microphone, not only the one in use, and says so when one can't be muted.

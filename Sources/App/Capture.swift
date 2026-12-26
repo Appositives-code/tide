@@ -61,7 +61,7 @@ final class Capture: ObservableObject {
     fileprivate func window(at p: CGPoint, _ s: NSScreen) -> (id: CGWindowID, frame: CGRect)? { let o = AX.flip(s.frame).origin, g = CGPoint(x: p.x + o.x, y: p.y + o.y); return windows.first { $0.frame.contains(g) }.map { ($0.id, $0.frame.offsetBy(dx: -o.x, dy: -o.y)) } }
     fileprivate func finish(_ r: CGRect, _ s: NSScreen, window: CGWindowID?) {
         guard !r.isNull, r.width > 3, r.height > 3 else { return }; let pic = frozen[Self.id(s)], m = mode; cancel(); if window == nil { Tools.shared.tools.shotLast = [r.minX, r.minY, r.width, r.height] }
-        if m == .record { Recorder.shared.start(screen: s, area: r, window: window); return }; if m == .watch { AreaWatch.shared.start(s, r); return }; if m == .long { LongShot.shared.start(screen: s, area: r); return }
+        if m == .record { Recorder.shared.start(screen: s, area: r, window: window); return }; if m == .long { LongShot.shared.start(screen: s, area: r); return }
         guard let pic else { Banner.shared.show("macOS didn't return a picture", symbol: "exclamationmark.triangle"); return }
         let k = CGFloat(pic.width) / s.frame.width; guard let c = pic.cropping(to: CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k).integral) else { return }
         if m == .text { Reader.copy(c); return }
@@ -193,7 +193,7 @@ final class LongShot {
             func shot() async -> CGImage? { guard let p = await Capture.picture(of: s, pointer: false) else { return nil }; let k = CGFloat(p.width) / s.frame.width; return p.cropping(to: CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k).integral) }
             guard let first = await shot() else { return }; var l = [(first, 0)], prev = Self.rows(first), edge: (top: Int, bottom: Int)?, y = 0, stuck = 0
             while !stop, l.count < 80, y < 60_000 {
-                if let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -Int32(r.height * 0.55), wheel2: 0, wheel3: 0) { e.setIntegerValueField(.eventSourceUserData, value: Input.mark); e.post(tap: .cgSessionEventTap) }
+                if let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -Int32(r.height * 0.55), wheel2: 0, wheel3: 0) { e.setIntegerValueField(.eventSourceUserData, value: Keyboard.mark); e.post(tap: .cgSessionEventTap) }
                 try? await Task.sleep(nanoseconds: 420_000_000); guard let n = await shot() else { break }; let rows = Self.rows(n); if edge == nil, rows != prev { edge = Stitch.still(prev, rows) }
                 guard let d = Stitch.shift(prev, rows, top: edge?.top ?? 0, bottom: edge?.bottom ?? 0) else { Banner.shared.show("The page stopped lining up, so the picture ends here", symbol: "exclamationmark.triangle"); break }
                 if d == 0 { stuck += 1; if stuck > 1 { break }; continue }; stuck = 0; y += d; l.append((n, y)); prev = rows

@@ -5,10 +5,10 @@ import SwiftUI
 final class Tour: ObservableObject {
     static let shared = Tour()
     enum Step: Equatable {
-        case hello, look, features, mind, permit(Permit), swipe, click, pages, ready
+        case hello, look, features, mind, permit(Permit), swipe, click, ready
         var key: String { if case .permit(let p) = self { return "permit." + p.rawValue }; return "\(self)" }
         /// How tall its contents are.
-        var height: CGFloat { switch self { case .hello: return 170; case .look: return 196; case .features: return 279; case .mind: return 212; case .permit: return 228; case .swipe, .pages: return 190; case .click: return 0; case .ready: return 132 } }
+        var height: CGFloat { switch self { case .hello: return 170; case .look: return 196; case .features: return 279; case .mind: return 212; case .permit: return 228; case .swipe: return 190; case .click: return 0; case .ready: return 132 } }
         /// The width of a step shown on the small, closed island.
         var small: CGFloat? { self == .click ? 158 : nil }
     }
@@ -26,7 +26,7 @@ final class Tour: ObservableObject {
     @discardableResult func resume() -> Bool {
         guard let k = d.string(forKey: "tour.at") else { return false }
         if k.hasPrefix("permit."), let p = Permit(rawValue: String(k.dropFirst(7))) { go(p.state == .on ? after(p) : .permit(p)); return true }
-        let all: [Step] = [.hello, .look, .features, .mind, .swipe, .click, .pages, .ready]; go(all.first { $0.key == k } ?? .hello); return true
+        let all: [Step] = [.hello, .look, .features, .mind, .swipe, .click, .ready]; go(all.first { $0.key == k } ?? .hello); return true
     }
     private func ask(from i: Int) -> Step? { let all = Permit.allCases, want = needed(); return all[i...].first { want.contains($0) && !passed.contains($0.rawValue) }.map { .permit($0) } }
     private func after(_ p: Permit) -> Step { ask(from: Permit.allCases.firstIndex(of: p)! + 1) ?? .swipe }
@@ -39,8 +39,7 @@ final class Tour: ObservableObject {
         case .mind: passed = []; go(ask(from: 0) ?? .swipe)
         case .permit(let p): passed.insert(p.rawValue); go(after(p))
         case .swipe: go(.click)
-        case .click: go(.pages)
-        case .pages: go(.ready)
+        case .click: go(.ready)
         case .ready: end()
         case nil: break
         }
@@ -55,8 +54,7 @@ final class Tour: ObservableObject {
             let all = Permit.allCases, i = all.firstIndex(of: p)!, want = needed()
             if let q = all[..<i].last(where: { want.contains($0) }) { passed.remove(q.rawValue); go(.permit(q)) } else { go(.mind) }
         case .swipe: go(.mind)
-        case .pages: go(.swipe)
-        case .ready: go(.pages)
+        case .ready: go(.swipe)
         default: break
         }
     }
@@ -64,10 +62,10 @@ final class Tour: ObservableObject {
     func end() { d.removeObject(forKey: "tour.at"); d.removeObject(forKey: "tour.passed"); d.set(true, forKey: "welcomed"); withAnimation(Theme.spring) { step = nil }; if !KeyTap.quiet { Startup.permitted() } }
     private func go(_ s: Step) { d.set(s.key, forKey: "tour.at"); withAnimation(Theme.spring) { step = s } }
 
-    enum Move { case up, side, click }
+    enum Move { case up, click }
     /// The hands-on part: the real island, and the real gestures.
     func did(_ m: Move) -> Bool {
-        switch (step, m) { case (.swipe, .up), (.click, .click), (.pages, .side): Haptic.tap(.levelChange); next(); return true; default: return false }
+        switch (step, m) { case (.swipe, .up), (.click, .click): Haptic.tap(.levelChange); next(); return true; default: return false }
     }
 }
 
@@ -98,10 +96,10 @@ struct Offer: Identifiable {
     private static func bundle(_ n: String) -> Set<Feat> { Feat.bundles.first { $0.0 == n }?.2 ?? [] }
     private static func pref(_ t: String, _ s: String, _ k: ReferenceWritableKeyPath<Prefs, Bool>) -> Offer { Offer(t: t, symbol: s, on: { Prefs.shared[keyPath: k] }, set: { Prefs.shared[keyPath: k] = $0 }) }
     static let all: [Offer] = [
-        pref("Music", "music.note", \.showMedia), pref("Volume keys", "speaker.wave.2", \.replaceHUD), pref("Notifications", "bell", \.showMessages),
+        pref("Music", "music.note", \.showMedia), pref("Notifications", "bell", \.showMessages),
         pref("Calendar", "calendar", \.showCalendar), tools("Weather", "cloud.sun", [.weather]), pref("Headphones", "airpodspro", \.showDevices),
         tools("Windows", "macwindow", bundle("Windows")), tools("Capture", "camera.viewfinder", bundle("Capture")), tools("App volumes", "slider.vertical.3", [.mixer]),
-        tools("Writing", "text.cursor", bundle("Writing")), tools("AI usage", "brain", [.agents])]
+        tools("Clipboard", "doc.on.clipboard", bundle("Clipboard"))]
 }
 
 struct TourView: View {
@@ -141,11 +139,8 @@ struct TourView: View {
             case .swipe:
                 title("Put it away", "Swipe up with two fingers, right here."); FingerDemo(way: .up); Spacer(minLength: 0)
                 HStack(spacing: 10) { round("chevron.left", "Back") { Tour.shared.back() }; Button("Skip the tour") { Tour.shared.end() }.buttonStyle(GlassButton()); Button("Next") { Tour.shared.next() }.buttonStyle(GlassButton()) }
-            case .pages:
-                title("Turn the page", "Swipe sideways with two fingers."); FingerDemo(way: .side); Spacer(minLength: 0)
-                HStack(spacing: 10) { round("chevron.left", "Back") { Tour.shared.back() }; Button("Next") { Tour.shared.next() }.buttonStyle(GlassButton()) }
             case .ready:
-                title("That's everything", "The notch stays at the top of your screen. Click it whenever you need it."); Spacer(minLength: 0)
+                title("That's everything", "Drop files on the notch to keep them. Its button opens the app, where everything else is."); Spacer(minLength: 0)
                 HStack(spacing: 10) { round("chevron.left", "Back") { Tour.shared.back() }; Button("Start using Onset") { Tour.shared.end() }.buttonStyle(GlassButton(main: true)).keyboardShortcut(.defaultAction) }
             case .click: EmptyView()
             }
@@ -204,7 +199,7 @@ struct TourHint: View {
 
 /// Two fingertips acting out a swipe.
 struct FingerDemo: View {
-    enum Way { case up, side }
+    enum Way { case up }
     let way: Way
     var body: some View {
         Group {
@@ -214,8 +209,7 @@ struct FingerDemo: View {
     }
     private func frame(_ on: Bool) -> some View {
         ZStack {
-            if way == .side { HStack(spacing: 6) { ForEach(0..<3, id: \.self) { i in Capsule().fill(Theme.ink.opacity(i == (on ? 1 : 0) ? 0.9 : 0.28)).frame(width: i == (on ? 1 : 0) ? 18 : 6, height: 6) } }.offset(y: 28) }
-            HStack(spacing: 9) { tip(on); tip(on) }.offset(x: way == .side ? (on ? -44 : 44) : 0, y: way == .up ? (on ? -22 : 20) : -8)
+            HStack(spacing: 9) { tip(on); tip(on) }.offset(y: on ? -22 : 20)
         }
     }
     private func tip(_ on: Bool) -> some View { Circle().fill(Theme.accent.opacity(0.9)).frame(width: 20, height: 20).overlay(Circle().strokeBorder(.white.opacity(0.6), lineWidth: 1)).opacity(on ? 0.45 : 1) }

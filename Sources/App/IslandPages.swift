@@ -80,7 +80,7 @@ struct CalendarTab: View {
     private let c = Calendar.current
     private var week: [Date] { let s = c.dateInterval(of: .weekOfYear, for: day)?.start ?? day; return (0..<7).compactMap { c.date(byAdding: .day, value: $0, to: s) } }
     var body: some View {
-        if !cal.authorized { Hollow(symbol: "calendar", t: "Your day, in the notch", d: "Allow Calendar access to see events and join calls.", act: ("Connect Calendar", { cal.ask() })) }
+        if !cal.authorized { Hollow(symbol: "calendar", t: "Your day", d: "Allow Calendar access to see events and join calls.", act: ("Connect Calendar", { cal.ask() })) }
         else { VStack(spacing: 9) {
             PageHead(day.formatted(.dateTime.month(.wide).year())) {
                 arrow("chevron.left", "Previous week", -7); if !c.isDateInToday(day) { Word("Today") { day = c.startOfDay(for: Date()) } }; arrow("chevron.right", "Next week", 7)
@@ -131,14 +131,11 @@ struct InboxTab: View {
 
 struct ShelfTab: View {
     @ObservedObject var s = Shelf.shared
-    @ObservedObject var c = Clipboard.shared
-    @ObservedObject var p = Prefs.shared
-    @ObservedObject var tools = Tools.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             PageHead("Shelf") {
                 if s.files.isEmpty { Word("Add files") { s.choose() } }
-                else { Word("AirDrop") { s.airDrop() }; if tools.has(.links) { LinkWord() }; Word(s.zipping ? "Zipping…" : "Zip") { s.zip() }; Word("Clear") { s.clear() } }
+                else { Word("AirDrop") { s.airDrop() }; Word(s.zipping ? "Zipping…" : "Zip") { s.zip() }; Word("Clear") { s.clear() } }
             }
             if s.files.isEmpty { DropArea(symbol: "tray.and.arrow.down", t: "Drop files here to keep them handy").frame(height: 86) }
             else { ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { ForEach(s.files, id: \.self) { f in
@@ -147,7 +144,17 @@ struct ShelfTab: View {
                     .onDrag { NSItemProvider(contentsOf: f) ?? NSItemProvider() }.onTapGesture(count: 2) { NSWorkspace.shared.open(f) }
                     .contextMenu { Button("Open") { NSWorkspace.shared.open(f) }; Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([f]) }; Button("Remove from Shelf") { s.remove(f) } }
             } } }.frame(height: 86) }
-            PageHead("Clipboard") { if p.clipboardOn, !c.clips.isEmpty { Word("Clear") { c.clear() } } }.padding(.top, 4)
+        }
+    }
+}
+/// What you copied, the newest first.
+struct ClipsTab: View {
+    @ObservedObject var c = Clipboard.shared
+    @ObservedObject var p = Prefs.shared
+    @ObservedObject var tools = Tools.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PageHead("Clipboard") { if p.clipboardOn, !c.clips.isEmpty { Word("Clear") { c.clear() } } }
             if !p.clipboardOn { HStack(alignment: .top, spacing: 12) { Text("Keep the last 20 things you copy. Passwords are skipped and nothing is saved to disk.").font(.system(size: 12)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true); Spacer(minLength: 0); Button("Turn on") { p.clipboardOn = true }.buttonStyle(Pill()).fixedSize() } }
             else if c.clips.isEmpty { Text("Copy something and it shows up here.").font(.system(size: 12)).foregroundStyle(Theme.dim) }
             else { ScrollView(showsIndicators: false) { LazyVStack(spacing: 5) { ForEach(c.clips) { x in
@@ -248,7 +255,6 @@ struct PowerTab: View {
     @ObservedObject var stay = Awake.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            EarModeRow()
             if !bat.devices.isEmpty { ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 16) { ForEach(bat.devices) { GadgetTag(g: $0, name: true) } } }.font(.system(size: 11.5, weight: .medium)).frame(height: 18) }
             HStack(spacing: 8) { ForEach(Power.Profile.offered(high: p.highPower != nil)) { x in
                 let on = p.installed && p.profile == x
@@ -261,7 +267,7 @@ struct PowerTab: View {
             }.font(.system(size: 11.5)).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             Spacer(minLength: 0)
             HStack(spacing: 8) { Image(systemName: "cup.and.saucer").foregroundStyle(p.awake ? Theme.accent : Theme.dim); Text("Keep awake").font(.system(size: 12.5)); AwakeMenu(); Spacer(); if p.busy { ProgressView().controlSize(.small) }; Toggle("Keep awake", isOn: Binding(get: { p.awake }, set: { p.setAwake($0) })).labelsHidden().toggleStyle(Flip(tall: 16)) }.frame(height: 22)
-        }.onAppear { EarModes.shared.refresh() }
+        }
     }
 }
 
@@ -304,25 +310,9 @@ struct ToolsTab: View {
 /// Each app's own volume.
 struct MixerTab: View {
     @ObservedObject var m = Mixer.shared
-    @ObservedObject var cast = AppCast.shared
     var body: some View {
-        if m.quiet, cast.app == nil { Hollow(symbol: "slider.vertical.3", t: "Nothing is playing", d: Mixer.supported ? "Apps show up here when they make a sound, each with its own volume." : "Volumes for each app need macOS 14.2 or later.") }
-        else { VStack(spacing: 10) { PageHead("App volumes"); EarModeRow(); ScrollView(showsIndicators: false) { VStack(spacing: 9) { MixerList(tight: true); MicRow(tight: true) } } }.onAppear { EarModes.shared.refresh() } }
-    }
-}
-
-struct AgentsView: View {
-    @ObservedObject var a = Agents.shared
-    var body: some View {
-        if a.bots.isEmpty { Hollow(symbol: "brain", t: "Nothing at work", d: "Claude Code, Codex, Gemini, Copilot and OpenCode show up here while they run on this Mac.") }
-        else { ScrollView(showsIndicators: false) { VStack(spacing: 7) { ForEach(a.bots) { b in
-            HStack(spacing: 10) {
-                Image(systemName: b.needs ? "hand.raised.fill" : b.symbol).foregroundStyle(b.needs ? Theme.ember : b.working ? Theme.accent : Theme.dim).frame(width: 20)
-                VStack(alignment: .leading, spacing: 1) { Text(b.name).font(.system(size: 12.5, weight: .semibold)); Text(b.needs ? "Waiting for you in \(b.folder.isEmpty ? "a project" : b.folder)" : b.working ? "Working in \(b.folder.isEmpty ? "a project" : b.folder)" : b.total > 0 ? "Idle" : "Open").font(.system(size: 11)).foregroundStyle(Theme.dim) }.lineLimit(1); Spacer(minLength: 4)
-                if let l = b.limit { Ring(value: l / 100, tint: l > 85 ? Theme.flare : Theme.accent) { Text("\(Int(l))").font(.system(size: 9.5, weight: .semibold)) }.frame(width: 28, height: 28).help("\(Int(l))% of your plan used").accessibilityLabel("\(Int(l)) percent of your plan used") }
-                if b.total > 0 { VStack(alignment: .trailing, spacing: 1) { Text(AgentLine.short(b.total)).font(.system(size: 14, weight: .semibold)); Text("today").font(.system(size: 10)).foregroundStyle(Theme.dim) }.help("\(b.input) in, \(b.output) out, \(b.cached) more read from cache") }
-            }.monospacedDigit().padding(.horizontal, 12).frame(height: 46).tile()
-        } } } }
+        if m.quiet { Hollow(symbol: "slider.vertical.3", t: "Nothing is playing", d: Mixer.supported ? "Apps show up here when they make a sound, each with its own volume." : "Volumes for each app need macOS 14.2 or later.") }
+        else { VStack(spacing: 10) { PageHead("App volumes"); ScrollView(showsIndicators: false) { VStack(spacing: 9) { MixerList(tight: true); MicRow(tight: true) } } } }
     }
 }
 

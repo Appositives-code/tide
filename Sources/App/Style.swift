@@ -41,7 +41,7 @@ struct Skin: Codable, Equatable {
     enum Finish: String, Codable, CaseIterable, Identifiable {
         case system, solid, gradient, moonlight, clear, frosted
         var id: String { rawValue }
-        var title: String { ["system": "Standard", "solid": "Solid", "gradient": "Gradient", "moonlight": "Moonlight", "clear": "Clear glass", "frosted": "Frosted glass"][rawValue]! }
+        var title: String { ["system": "Mountain", "solid": "Solid", "gradient": "Gradient", "moonlight": "Moonlight", "clear": "Clear glass", "frosted": "Frosted glass"][rawValue]! }
         var glass: Bool { self == .clear || self == .frosted }
     }
     var finish: Finish
@@ -248,6 +248,8 @@ struct NotchLook: Codable, Equatable {
     var bend = false
     /// Turns the softer glass darker over something bright. How bright that is comes from a part of macOS that Apple hasn't opened to apps.
     var adapts = true
+    /// The lower part takes the wallpaper's color.
+    var tinted = true
     /// The hairline of light along the lower edge.
     var horizon = false
     /// On displays without a camera notch: float below the edge as a small pill, instead of standing in for the notch.
@@ -279,6 +281,8 @@ extension NotchLook {
     static func saved(_ d: UserDefaults) -> NotchLook {
         var l = Saved.read("look", NotchLook(), d)
         if let j = d.data(forKey: "look"), let o = try? JSONSerialization.jsonObject(with: j) as? [String: Any], o["style"] == nil, l.skin != Skin(.solid) { l.style = .custom }
+        // The glass before 3.0.7 was nearly black, and a depth chosen for it would hide the new one.
+        if let j = d.data(forKey: "look"), let o = try? JSONSerialization.jsonObject(with: j) as? [String: Any], o["tinted"] == nil { l.depth = NotchLook().depth }
         // The movement 3.0 came with, untouched, becomes the calmer one.
         if l.speed == 0.38, l.bounce == 0.22 { let n = NotchLook(); l.speed = n.speed; l.bounce = n.bounce }
         // The blue every version before 3.0.6 came with becomes white.

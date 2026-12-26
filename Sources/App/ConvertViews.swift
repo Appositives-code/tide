@@ -74,16 +74,6 @@ struct WheelView: View {
         }
     }
 }
-struct RadialView: View {
-    @ObservedObject var m = RadialMenu.shared
-    var body: some View {
-        Orbit(count: m.items.count, hover: m.hover) { i, on in
-            if m.items.indices.contains(i) { let c = m.items[i]
-                Group { if c.target.hasPrefix("/") { Image(nsImage: NSWorkspace.shared.icon(forFile: c.target)).resizable().frame(width: 38, height: 38) } else { Image(systemName: c.symbol).font(.system(size: 21, weight: .medium)) } }.accessibilityElement().accessibilityLabel(c.name)
-            }
-        } middle: { Text(m.hover.flatMap { m.items.indices.contains($0) ? m.items[$0].name : nil } ?? (m.above.isEmpty ? "Choose" : "Back")).font(.system(size: 13, weight: .bold)).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.8).padding(10) }
-    }
-}
 
 // MARK: The page
 

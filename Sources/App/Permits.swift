@@ -15,8 +15,8 @@ enum Permit: String, CaseIterable, Identifiable {
     /// Why it is needed, in one sentence.
     var why: String {
         switch self {
-        case .accessibility: return "Lets Onset snap windows, take over the volume and brightness keys, and read notifications as they appear."
-        case .screen: return "Lets Onset take the screenshots and recordings you ask for, and show previews of your windows."
+        case .accessibility: return "Lets Onset move windows when you ask, paste for you, and read notifications as they appear."
+        case .screen: return "Lets Onset take the screenshots and recordings you ask for."
         case .sound: return "Lets the waveform follow your music and gives each app its own volume. Nothing is kept."
         case .bluetooth: return "Shows your headphones when they connect, with how full they are."
         case .calendar: return "Shows what's next, and a Join button when a call starts."
@@ -29,8 +29,8 @@ enum Permit: String, CaseIterable, Identifiable {
     /// What stops working without it.
     var lost: String {
         switch self {
-        case .accessibility: return "Window tools, volume keys and notifications"
-        case .screen: return "Screenshots, recording and window previews"
+        case .accessibility: return "Window layouts, pasting and notifications"
+        case .screen: return "Screenshots, recording and text from the screen"
         case .sound: return "The live waveform and the volume mixer"
         case .bluetooth: return "Headphones and other devices"
         case .calendar: return "Events and Join buttons"
@@ -67,7 +67,7 @@ enum Permit: String, CaseIterable, Identifiable {
     }
     /// Opens the real macOS prompt, or the right page of System Settings once macOS has stopped asking.
     /// Your face first, if Onset knows it. Then macOS asks in its own window, as always.
-    func ask() { guard !KeyTap.quiet else { return }; FacePass.shared.ask(.permissions, "Turn on \(title.lowercased())") { self.askNow() } }
+    func ask() { guard !KeyTap.quiet else { return }; askNow() }
     private func askNow() {
         let was = state
         switch self {
@@ -93,7 +93,7 @@ enum Permit: String, CaseIterable, Identifiable {
     var wanted: Bool {
         let p = Prefs.shared, t = Tools.shared
         switch self {
-        case .accessibility: return p.showMessages || p.replaceHUD || t.on.contains { $0.needs.contains(.accessibility) }
+        case .accessibility: return p.showMessages || t.on.contains { $0.needs.contains(.accessibility) }
         case .screen: return t.on.contains { $0.needs.contains(.screen) }
         case .sound: return p.look.wave == .live || t.on.contains { $0.needs.contains(.audio) }
         case .bluetooth: return p.showDevices
@@ -109,7 +109,7 @@ enum Permit: String, CaseIterable, Identifiable {
         let p = Prefs.shared, t = Tools.shared; var off: [String] = []
         func drop(_ n: Feat.Need) { for f in t.on where f.needs.contains(n) { t.set(f, false); off.append(f.rawValue) } }
         switch self {
-        case .accessibility: if p.showMessages { p.showMessages = false; off.append("+messages") }; if p.replaceHUD { p.replaceHUD = false; off.append("+keys") }; drop(.accessibility)
+        case .accessibility: if p.showMessages { p.showMessages = false; off.append("+messages") }; drop(.accessibility)
         case .screen: drop(.screen)
         case .sound: if p.look.wave == .live { p.look.wave = .bars; off.append("+wave") }; drop(.audio)
         case .bluetooth: if p.showDevices { p.showDevices = false; off.append("+devices") }
@@ -124,13 +124,13 @@ enum Permit: String, CaseIterable, Identifiable {
     func restore() {
         let k = "permit.off." + rawValue; guard let off = UserDefaults.standard.stringArray(forKey: k) else { return }; UserDefaults.standard.removeObject(forKey: k)
         let p = Prefs.shared
-        for x in off { switch x { case "+messages": p.showMessages = true; case "+keys": p.replaceHUD = true; case "+wave": p.look.wave = .live; case "+devices": p.showDevices = true; case "+calendar": p.showCalendar = true; case "+away": p.awayAlerts = true; case "+focus": p.showFocus = true; default: if let f = Feat(rawValue: x) { Tools.shared.set(f, true) } } }
+        for x in off { switch x { case "+messages": p.showMessages = true; case "+wave": p.look.wave = .live; case "+devices": p.showDevices = true; case "+calendar": p.showCalendar = true; case "+away": p.awayAlerts = true; case "+focus": p.showFocus = true; default: if let f = Feat(rawValue: x) { Tools.shared.set(f, true) } } }
     }
     /// Starts what was waiting for this.
     func granted() {
         restore()
         switch self {
-        case .accessibility: KeyTap.shared.refresh(); Inbox.shared.start()
+        case .accessibility: Launcher.shared.register(); Inbox.shared.start()
         case .bluetooth: Bluetooth.shared.start()
         case .calendar: CalendarStore.shared.start()
         case .location: Weather.shared.here = true
