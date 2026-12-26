@@ -1,28 +1,33 @@
 # Onset
 
-Onset turns the top of your Mac's screen into a place for music, messages, files and quick controls. It also converts files, launches apps, shows real temperatures, cleans up and uninstalls apps completely. It works on Macs with or without a notch.
+Onset puts a shelf for your files at the top of your Mac's screen, and music, messages and quick controls one click away. It also converts files, launches apps, shows real temperatures, cleans up and uninstalls apps completely. It works on Macs with or without a notch.
 
-![The notch open, playing music](docs/now.png)
+![The open notch, with files on its shelf and a button that opens Onset](docs/notch.png)
+
+![The Today page: music, timer, calendar, clipboard and quick tools](docs/today.jpg)
 
 ## What it does
 
 **In the notch**
+- A shelf: drop files on it, and drag them out again wherever you need them
+- One button that opens Onset. At rest the notch is plain black and shows nothing
+
+**On the Today page**
 - Music from any app, with artwork, scrubbing, track controls, words in time and what plays next
-- Notifications from Mail, Messages and other apps, plus unread counts
-- Battery percentage, time left, charging and low battery
-- Volume, brightness and keyboard light indicators
+- Notifications from Mail, Messages and other apps
 - A month calendar with your events, and a button that joins video meetings
-- Shuffle, repeat and a picker for where sound plays
-- Bluetooth devices, Focus changes, and the song on the Lock Screen with its words
-- A shelf for files, clipboard history and a timer
+- Timer, stopwatch and focus rounds, clipboard history, volume mixer and weather
 - Switches for dark mode, microphone, keep awake, screenshot and display
-- Weather, coding agents, focus rounds, and two things at once
-- Album covers that move, with whoever is on them standing in front
+
+**Around your Mac**
+- The song on the Lock Screen with its words, in three looks, and album covers that move
 - AirDrop from the side of the screen: swipe a file there and let go on someone nearby
+- Alerts only when they matter, such as a low battery, heat or a finished timer
 
 **Assistant**
 - Press a key, type or say what you want, and Onset does it: write an email, open or quit an app, add an event, find a file, set a timer, control the music, or run any Onset tool
-- Connect Claude, ChatGPT or Gemini with your own key, or a free model on your Mac with Ollama, and choose the model
+- Connect Gemini or Ollama with your own key, and choose the model. Both work on their own computers, so there is nothing to download and your Mac stays quick
+- Speak to it or call it, with Gemini
 - It never sends an email itself, and asks before it quits an app or changes your calendar
 
 **Converter**
@@ -32,31 +37,28 @@ Onset turns the top of your Mac's screen into a place for music, messages, files
 - WebP, more video formats, Crop video and Sound to video need FFmpeg, which you install yourself
 
 **Launcher**
-- Control and Command together open a wheel around the pointer with the apps you choose
+- Command, Shift and Space open a wheel around the pointer with the apps you choose
 - Or a grid of every app, with search, pages, folders and layout backups
-- Your own background, shortcut and hot corner
+- Your own background and shortcut
 
 **Appearance**
 - Solid, gradient, clear glass or frosted looks for the notch, launcher, menu bar layer, Dock layer and Onset's window
-- Size, corners, outline, motion, volume style, waveform and tab order
+- Size, corners, outline and motion
 - Dock size, position and hiding, and menu bar spacing
 - Live wallpapers on the desktop and the Lock Screen: a small gallery of real footage, one video of yours, or a whole folder
 - Snow, rain, a storm, autumn leaves, blossom, fireflies, bubbles or confetti over your wallpaper
 
-**Optional tools**, 75 in all, each off until you turn it on
-- Windows: layouts, edge snapping, drag from anywhere, a window switcher and Dock previews
-- Input: smooth or reversed scrolling, mouse buttons, a Super key, snippets, and filters for worn keys and buttons
-- Clipboard: a searchable window with pins, plain paste, clean links, cut and paste in Finder
-- Links that expire: share a file by link for ten minutes, an hour, a day or a week, on your own Wi-Fi or through your own storage
-- Sound: volume, boost and output for each app, output switching, device priority, microphone mute
-- AirPlay for one app, while everything else keeps playing on the Mac
-- Displays and energy: brightness for external monitors, extra XDR brightness, keep awake rules
-- An off switch for each display, while the others stay on
-- Face Unlock: look at the Lock Screen and your Mac opens
-- Fill in macOS's password windows with a click and a look, and approve steps in Onset the same way
-- Capture: screenshots, scrolling pages, markup, backgrounds, watermarks, recording to video, GIF or sound, zoom on clicks, text and QR codes, colors
-- Everyday: a command bar with your own scripts, radial menu, scratchpad, new files in Finder, cleaning mode, camera check, app updates, Homebrew, ports and processes
-- Notch and menu bar: live readings, alerts, lyrics, downloads, AI agent usage and a small companion
+**Optional tools**, 18 in all, each off until you turn it on
+- Window layouts: halves, thirds, quarters and sixths with a shortcut
+- Clipboard: a searchable window for text, pictures and files you copied, with pins
+- Sound: volume, boost, tone and output for each app, and a key that mutes every microphone
+- Displays and energy: brightness for external monitors, an off switch for each display, keep awake rules
+- Capture: screenshots, scrolling pages, markup, backgrounds, watermarks, recording to video, GIF or sound, text and QR codes, colors
+- Everyday: a command bar with your own scripts, app updates and processes
+- Menu bar and Today page: live readings, lyrics, downloads, weather and moving covers
+- Games: Onset steps aside while one is in front, and comes back after
+
+Onset never catches or changes what your mouse and keyboard do. It has no mouse or keyboard tools.
 
 **In the window**
 - CPU, GPU, memory, storage, network and power use, with the busiest apps
@@ -68,7 +70,6 @@ Onset turns the top of your Mac's screen into a place for music, messages, files
 
 ![A song on the Lock Screen](docs/lock.png)
 ![AirDrop on the side of the screen, with a ripple as a file is sent](docs/airdrop.png)
-![A message](docs/message.png)
 
 ## Install
 
@@ -92,17 +93,15 @@ Each one is optional and only affects the feature beside it.
 
 | Permission | Used for |
 | --- | --- |
-| Accessibility | Notifications, unread counts, the volume and brightness keys, the layer behind the Dock, the window, mouse and keyboard tools, and typing your password for Face Unlock |
-| Screen Recording | Screenshots, recording, window previews, text from the screen and watching an area |
-| Camera and microphone | The camera check, Face Unlock, speaking to the assistant, and recording your voice if you turn that on |
-| Speech recognition | Turning what you say to the assistant into words |
+| Accessibility | Notifications, unread counts, the layer behind the Dock, window layouts, menu commands and pasting for you |
+| Screen Recording | Screenshots, recording and text from the screen |
+| Microphone | Speaking to the assistant, and recording your voice if you turn that on |
 | Calendar | Upcoming events, and adding the ones you ask the assistant for |
-| Automation | Controlling Music and Spotify, new files in Finder and emptying the Trash |
+| Automation | Controlling Music and Spotify, and emptying the Trash |
 | Bluetooth | Headphones and other devices, and their batteries |
 | Location | The weather where you are, if you choose that over a town |
-| Local network | Links that expire |
 | Notifications | Onset's own alerts while the island can't be seen |
-| System audio | The live waveform, the volume mixer, AirPlay for one app, and the Mac's sound in screen recordings |
+| System audio | The live waveform, the volume mixer, and the Mac's sound in screen recordings |
 | Full Disk Access | Focus changes, the Trash, and removing protected leftovers |
 | Administrator password | Installing the performance helper, and removing system-wide files |
 
@@ -110,7 +109,7 @@ macOS ties these to who signed an app. Since 3.0.1, Onset is signed with its own
 
 ## Privacy
 
-Onset has no analytics and no account. Notifications stay in memory. Clipboard history does too, unless you choose to keep it between launches, which stores it encrypted. If you add your face, Onset keeps numbers that describe it in this Mac's keychain, and no picture. If you let it unlock your Mac, your Mac's password is in the keychain too, where macOS gives it only to Onset. A key for the assistant is kept there as well, and never in an exported settings file.
+Onset has no analytics and no account. Notifications stay in memory. Clipboard history does too, unless you choose to keep it between launches, which stores it encrypted. A key for the assistant is kept there as well, and never in an exported settings file.
 
 By default the only network request is the update check, which asks GitHub for the latest release once a day. You can turn it off in Settings. These connect only when you use them:
 
@@ -119,13 +118,11 @@ By default the only network request is the update check, which asks GitHub for t
 | Lyrics | lrclib.net | The song's title, artist, album and length |
 | Weather | open-meteo.com | The town you choose, or your approximate or exact location |
 | App updates | Each app's own update address and the App Store | The app's identifier, for App Store apps |
-| Assistant | Anthropic or OpenAI, whichever you connect. With Ollama, nothing outside your Mac | What you ask, and what it looks up to answer, such as events or file names |
+| Assistant | Google or Ollama, whichever you connect | What you ask, and what it looks up to answer, such as events or file names |
 | Live wallpapers | The National Park Service, ESO, ESA/Webb and ESA/Hubble, for the ones you look at or choose. | Nothing about you |
-| Speaking to the assistant | Apple, only for languages your Mac can't recognize by itself | Your voice while the microphone button is on |
-| Homebrew | Homebrew's servers | The packages you search or install |
+| Speaking to the assistant | Google | The recording of what you say, to turn it into words, and the answer, to read it aloud. Silence isn't sent |
 | Speed test | Apple | Test data |
 | Apple's moving covers | Apple Music's website | The artist and album |
-| Links through your storage | The storage you set up | The files you share, deleted when the link ends |
 
 ## Build it yourself
 
@@ -170,9 +167,7 @@ Installed copies find it, verify its checksum and its signature, and replace the
 
 ## Good to know
 
-- Onset uses some private macOS interfaces: what is playing, brightness, dark mode, the Lock Screen, trackpad touches, sensors and fans, Bluetooth power, headphone modes, pinching with a mouse, the clearest glass, noticing a bright page behind the notch, the list of people nearby for AirDrop, disconnecting a display, and Apple's own moving covers. Each has a switch or a plainer fallback. A macOS update could break them, and they rule out the Mac App Store.
-- macOS has no way for an app to say "this is the right person". Face Unlock types your saved password for you after it has seen you, and only while the Mac is locked or in a password window that belongs to macOS. The first login after a restart, Apple Pay and `sudo` in Terminal still need you.
-- An ordinary camera can't measure depth as an iPhone does. Onset turns away screens and glare around a face and waits until you blink or turn your head a little. That stops a printed photo, but a good video of you could still open your Mac. It was tested with photos of a few people, told apart by a wide margin, and not yet with many people. Close relatives who look alike, above all children, are the hardest.
+- Onset uses some private macOS interfaces: what is playing, brightness, dark mode, the Lock Screen, sensors and fans, the clearest glass, noticing a bright page behind the notch, the list of people nearby for AirDrop, disconnecting a display, and Apple's own moving covers. Each has a switch or a plainer fallback. A macOS update could break them, and they rule out the Mac App Store.
 - If Onset stops while a display is off, a small guard process turns the display back on.
 - Fan control is Intel only. Fans return to automatic if Onset quits or crashes, if the Mac sleeps, or if the CPU reaches 92°C.
 - Development and testing happened on an Intel MacBook Pro. The Apple silicon version is compiled and checked, but it has not been run on an Apple silicon Mac yet.

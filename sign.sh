@@ -8,4 +8,4 @@ if [ -z "$ID" ]; then
   echo "Signed without a certificate, so macOS will ask for permissions again after this version. Run: bash certificate.sh"; ID=-
 fi
 # From the inside out, because each signature covers what is inside it. "restrict" keeps other programs from loading code into Onset, which may ask the key keeper for what it saved.
-codesign -f -s "$ID" "$A/Contents/Frameworks/libonsetmedia.dylib"; codesign -f -s "$ID" -i app.cove.helper "$A/Contents/MacOS/onset-helper"; codesign -f -o restrict -s "$ID" "$A"
+for l in "$A"/Contents/Frameworks/*.dylib; do codesign -f -s "$ID" "$l"; done; codesign -f -s "$ID" -i app.cove.helper "$A/Contents/MacOS/onset-helper"; codesign -f -o restrict -s "$ID" "$A"

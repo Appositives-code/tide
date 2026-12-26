@@ -1,5 +1,62 @@
 # Changelog
 
+## 3.0.7
+
+**The notch is glass again**
+- The open notch runs from black at the top into the color of your wallpaper, and the bottom is nearly clear, so you see through it. The black laid over it before hid nearly all of it.
+- Onset reads the color from the wallpaper's picture on this Mac. For a picture in a folder macOS asks about, the glass keeps a neutral color.
+- A depth chosen for the old glass goes back to the middle.
+- The handwritten hello in the setup has its rainbow back.
+
+**A simpler notch**
+- The notch holds the shelf and one button that opens Onset. At rest it is plain black and shows nothing.
+- Everything else it used to hold is on a new Today page in Onset's window: what's playing, timer, notifications, volume mixer, calendar, weather, clipboard and quick tools.
+- Music, volume, brightness and other readings no longer appear in the notch. The alerts that matter, such as a low battery, heat or a finished timer, show near the bottom of the screen.
+
+**Out of the way in games**
+- While a game is in front, Onset doesn't follow the pointer and draws nothing over the game. The notch rests too, and so do rain and snow set to fall in front of windows. Everything returns when you leave the game.
+- The moving wallpaper isn't paused for a game. It stops only when none of it can be seen, as with any other app.
+- It recognizes Minecraft and its launchers, Steam games, Roblox, apps macOS files under games, and anything that takes over the whole screen.
+
+**Lighter on your Mac**
+- The moving wallpaper and the weather stay still behind the Dock and the menu bar. macOS blurs what lies behind those, and had to do it again sixty times a second. That cost more than playing the video.
+- Both run at 30 pictures a second instead of 60, so the graphics chip has far less to do. Each picture of a 60 film blends two of its moments, as a film camera does, so movement stays smooth. A wallpaper you already use is made again once, at 30.
+- They rest only while windows hide all of the moving part, and carry on as soon as any of it shows. After 20 seconds of rest the video leaves the memory, and comes back where it stopped.
+- The volume mixer asks macOS about your open apps only when one opens or quits.
+
+**Only the essentials**
+- Onset went from 75 optional tools to 18: window layouts, clipboard, volume mixer, microphone mute, keep awake, displays, assistant, command bar, colors, text from the screen, screenshots, recording, app updates, menu bar readings, lyrics, downloads, weather and moving covers.
+- Every mouse and keyboard tool is gone, with everything that listened for keys, clicks and scrolling to change them. The volume and brightness keys are macOS's again.
+- Scrolling, pointer speed, Caps Lock and separate spaces go back to macOS's own settings if Onset had changed them.
+- The launcher opens with Command, Shift and Space. A shortcut made only of keys such as Control and Command is replaced, because games use those keys. Opening it from a screen corner is gone.
+- AI agent usage is gone. It read the agents' logs without a pause and could keep a processor core busy.
+- Also gone: edge snapping, Dock clicks, the radial menu, scratchpad, snippets, new files in Finder, cleaning mode, the camera check, links that expire, AirPlay for one app, headphone modes, device priority, Homebrew, ports, alerts, the companion and extra XDR brightness.
+- If you had notes or snippets, the first start saves them as "Notes and snippets.txt" in Onset's Backups folder.
+
+**Face Unlock is gone**
+- The first start deletes the face, the Mac password and the storage key Onset kept in the keychain. Touch ID and your password open your Mac as always.
+
+**An assistant that costs your Mac nothing**
+- It works with Gemini and Ollama, each with your own key. Both do the thinking on their own computers. Onset sends your question and does what comes back, so there is nothing to download, and it does nothing until you ask.
+- Claude, ChatGPT and models running on this Mac are gone. The first start deletes the Claude and ChatGPT keys Onset kept in the keychain.
+- Gemini has a free tier with limits. Ollama's online models are paid for as you use them, and need a key from your Ollama account.
+
+**Call your assistant**
+- With Gemini, press the phone button and talk. It listens, does what you ask, answers aloud and listens again until you hang up. You can say yes or no when it asks before a step.
+- Click the light or press Space to interrupt it. The microphone closes while it thinks and speaks, and the call ends by itself after two quiet minutes.
+- Google turns what you say into words and reads the answers aloud, in place of macOS's dictation. The recording goes to Google with your own key. Silence isn't sent, and Onset keeps no recordings.
+- If Google's voice can't be reached, or its free limit is used up, macOS reads the answer.
+
+**Three Lock Screens for your music**
+- Cover: the album cover with the lyrics under it, on your wallpaper.
+- Dark stage: the screen darkens, with a large cover at the left and the lyrics at the right.
+- Album photo: the cover fills the screen, with the player and the lyrics on it.
+
+**Also**
+- A new icon: the ring behind a mountain in first light.
+- The mountain is a choice for Onset's window again. After choosing another background there was no clear way back.
+- Choices in a row turn white when chosen, like everything else.
+
 ## 3.0.6
 
 **Gemini in the assistant**
