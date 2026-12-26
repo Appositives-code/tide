@@ -18,27 +18,6 @@ bool onset_display_get(CGDirectDisplayID d, float *v) {
 bool onset_display_set(CGDirectDisplayID d, float v) {
     int (*f)(CGDirectDisplayID, float) = ds("DisplayServicesSetBrightness"); return f && f(d, v) == 0;
 }
-static id kbd(unsigned long long *kid) {
-    static id c; static unsigned long long k; static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        lib(PF "CoreBrightness.framework/CoreBrightness");
-        id x = [[NSClassFromString(@"KeyboardBrightnessClient") alloc] init];
-        SEL ids = NSSelectorFromString(@"copyKeyboardBacklightIDs");
-        if ([x respondsToSelector:ids] && [x respondsToSelector:NSSelectorFromString(@"setBrightness:forKeyboard:")]) {
-            NSArray *a = ((id (*)(id, SEL))objc_msgSend)(x, ids);
-            if (a.count) { k = [a.firstObject unsignedLongLongValue]; c = x; }
-        }
-    });
-    *kid = k; return c;
-}
-bool onset_kbd_get(float *v) {
-    unsigned long long k; id c = kbd(&k); if (!c) return false;
-    *v = ((float (*)(id, SEL, unsigned long long))objc_msgSend)(c, NSSelectorFromString(@"brightnessForKeyboard:"), k); return true;
-}
-bool onset_kbd_set(float v) {
-    unsigned long long k; id c = kbd(&k); if (!c) return false;
-    return ((BOOL (*)(id, SEL, float, unsigned long long))objc_msgSend)(c, NSSelectorFromString(@"setBrightness:forKeyboard:"), v, k);
-}
 bool onset_media_command(int cmd) { bool (*f)(int, CFDictionaryRef) = mr("MRMediaRemoteSendCommand"); return f && f(cmd, NULL); }
 void onset_media_seek(double s) { void (*f)(double) = mr("MRMediaRemoteSetElapsedTime"); if (f) f(s); }
 
@@ -63,53 +42,18 @@ bool onset_raise_above_lock(int win) {
     int (*level)(int, int) = sl("SLSSpaceGetAbsoluteLevel"); return !level || level(c, space) >= 400;
 }
 
-bool onset_windows_open(CFArrayRef wins) {
-    int (*cid)(void) = sl("SLSMainConnectionID"); CFArrayRef (*f)(int, int, CFArrayRef) = sl("SLSCopySpacesForWindows");
-    if (!cid || !f) return true;
-    if (!wins || !CFArrayGetCount(wins)) return false;
-    CFArrayRef a = f(cid(), 7, wins); if (!a) return true;
-    bool on = CFArrayGetCount(a) > 0; CFRelease(a); return on;
-}
 CGWindowID onset_window_id(AXUIElementRef w) {
     static AXError (*f)(AXUIElementRef, CGWindowID *); static dispatch_once_t once;
     dispatch_once(&once, ^{ f = dlsym(RTLD_DEFAULT, "_AXUIElementGetWindow"); });
     CGWindowID n = 0; return f && f(w, &n) == kAXErrorSuccess ? n : 0;
 }
 
-// Trackpad fingers, from the framework macOS itself uses. Everything is looked up while running, so a missing piece only turns the feature off.
-typedef struct { int32_t frame; double time; int32_t id, state, a, b; float x, y, vx, vy, size; int32_t c; float angle, major, minor, ax, ay, avx, avy; int32_t d, e; float density; } Finger;
-typedef void *TouchDevice;
-typedef int (*TouchCallback)(TouchDevice, Finger *, int, double, int);
-static void *mt(const char *s) { static void *h; if (!h) h = lib(PF "MultitouchSupport.framework/MultitouchSupport"); return h ? dlsym(h, s) : 0; }
-static CFArrayRef touchDevices; static onset_touch_fn touchFn;
-static int touched(TouchDevice d, Finger *f, int n, double t, int frame) {
-    float x = 0, y = 0; int k = n < 5 ? n : 5; for (int i = 0; i < k; i++) { x += f[i].x; y += f[i].y; }
-    if (touchFn) touchFn(n, k ? x / k : 0, k ? y / k : 0, t); return 0;
-}
-bool onset_touch_start(onset_touch_fn f) {
-    CFArrayRef (*list)(void) = mt("MTDeviceCreateList"); void (*reg)(TouchDevice, TouchCallback) = mt("MTRegisterContactFrameCallback"); int (*go)(TouchDevice, int) = mt("MTDeviceStart");
-    if (!list || !reg || !go || touchDevices) return false;
-    touchDevices = list(); if (!touchDevices || !CFArrayGetCount(touchDevices)) { if (touchDevices) CFRelease(touchDevices); touchDevices = 0; return false; }
-    touchFn = f; for (CFIndex i = 0; i < CFArrayGetCount(touchDevices); i++) { TouchDevice d = (TouchDevice)CFArrayGetValueAtIndex(touchDevices, i); reg(d, touched); go(d, 0); }
-    return true;
-}
-void onset_touch_stop(void) {
-    void (*un)(TouchDevice, TouchCallback) = mt("MTUnregisterContactFrameCallback"); int (*halt)(TouchDevice) = mt("MTDeviceStop"); touchFn = 0; if (!touchDevices) return;
-    for (CFIndex i = 0; i < CFArrayGetCount(touchDevices); i++) { TouchDevice d = (TouchDevice)CFArrayGetValueAtIndex(touchDevices, i); if (un) un(d, touched); if (halt) halt(d); }
-    CFRelease(touchDevices); touchDevices = 0;
-}
-
+// Puts the pointer's acceleration back if version 3.0.6 left it off.
 void onset_mouse_linear(bool on) {
     CFTypeRef (*make)(CFAllocatorRef) = dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreateSimpleClient"); Boolean (*set)(CFTypeRef, CFStringRef, CFTypeRef) = dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientSetProperty");
     if (!make || !set) return; CFTypeRef c = make(kCFAllocatorDefault); if (!c) return;
     set(c, CFSTR("HIDUseLinearScalingMouseAcceleration"), (__bridge CFTypeRef)@(on ? 1 : 0)); CFRelease(c);
 }
-void onset_caps_toggle(void) {
-    io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass)); if (!s) return;
-    io_connect_t c = 0; if (IOServiceOpen(s, mach_task_self(), kIOHIDParamConnectType, &c) == KERN_SUCCESS) { bool on = false; IOHIDGetModifierLockState(c, kIOHIDCapsLockState, &on); IOHIDSetModifierLockState(c, kIOHIDCapsLockState, !on); IOServiceClose(c); }
-    IOObjectRelease(s);
-}
-
 // External monitors. Apple silicon and Intel reach them in different ways.
 #if defined(__arm64__)
 static CFTypeRef monitorService(CGDirectDisplayID d) {
@@ -167,11 +111,8 @@ bool onset_monitor_get(CGDirectDisplayID d, uint8_t code, uint16_t *v, uint16_t 
 }
 #endif
 
-bool onset_bluetooth_get(void) { int (*f)(void) = dlsym(RTLD_DEFAULT, "IOBluetoothPreferenceGetControllerPowerState"); return f && f() == 1; }
-void onset_bluetooth_set(bool on) { void (*f)(int) = dlsym(RTLD_DEFAULT, "IOBluetoothPreferenceSetControllerPowerState"); if (f) f(on); }
 static void *locker(void) { static void *h; if (!h) h = lib(PF "login.framework/login"); return h ? dlsym(h, "SACLockScreenImmediate") : 0; }
 void onset_lock_screen(void) { void (*f)(void) = locker(); if (f) f(); }
-bool onset_can_lock(void) { return locker() != 0; }
 bool onset_display_apart(CGDirectDisplayID d, bool off) {
     CGError (*f)(CGDisplayConfigRef, CGDirectDisplayID, bool) = sl("SLSConfigureDisplayEnabled"); if (!f) f = sl("CGSConfigureDisplayEnabled");
     CGDisplayConfigRef c; if (!f || CGBeginDisplayConfiguration(&c) != kCGErrorSuccess) return false;
